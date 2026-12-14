@@ -1,0 +1,8 @@
+*
+!backend/
+!pipelines/
+!data/
+data/*
+!data/observations.json.gz
+**/__pycache__/
+**/.env*

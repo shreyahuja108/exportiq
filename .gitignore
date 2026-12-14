@@ -1,0 +1,22 @@
+.local/
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+*.db*
+*.sqlite*
+*.log
+.pytest_cache/
+.ruff_cache/
+.coverage
+node_modules/
+dist/
+test-results/
+playwright-report/
+
+# Local agent and credential directories
+.aws/
+.codex/
+.agents/
