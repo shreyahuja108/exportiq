@@ -3,12 +3,11 @@
 import argparse
 import gzip
 
-import httpx
 from pydantic import TypeAdapter
 
 from backend.catalog import ROOT, SOURCES
-from backend.database import log, persist
-from pipelines.sources import Bundle, statcan, valet, world_bank
+from backend.database import engine, log
+from pipelines.sources import Bundle
 
 SNAPSHOT = ROOT / "data" / "observations.json.gz"
 adapter = TypeAdapter(list[Bundle])
@@ -26,21 +25,24 @@ def run():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--snapshot", action="store_true", help="Restore included evidence offline")
     mode.add_argument("--save", action="store_true", help="Also update compressed offline snapshot")
+    mode.add_argument("--restore", metavar="SHA256", help="Restore an archived vintage")
+    mode.add_argument("--migrate", action="store_true", help="Upgrade the local schema only")
     args = parser.parse_args()
-    if args.snapshot:
-        bundles = read_snapshot()
-    else:
-        bundles = []
-        with httpx.Client(timeout=35, follow_redirects=True) as client:
-            for loader in (statcan, valet, world_bank):
-                log("fetch", source=loader.__name__)
-                b = loader(client)
-                log("validated", source=b.source, count=len(b.rows), missing=b.missing)
-                bundles.append(b)
-    persist(bundles)
-    if args.save:
-        SNAPSHOT.write_bytes(gzip.compress(adapter.dump_json(bundles), mtime=0))
-    log("loaded", rows=sum(len(b.rows) for b in bundles))
+    from pipelines.runner import execute, migrate
+
+    try:
+        if args.migrate:
+            migrate(engine)
+        else:
+            execute(
+                engine,
+                "restore" if args.restore else "snapshot" if args.snapshot else "live",
+                digest=args.restore,
+                save=args.save,
+            )
+    except Exception as exc:
+        log("command_failed", error=type(exc).__name__)
+        raise SystemExit("Ingestion failed. Check the pipeline monitor and writer lock.") from None
 
 
 if __name__ == "__main__":

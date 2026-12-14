@@ -117,3 +117,19 @@ class Quality(BaseModel):
     duplicates: int
     metrics: list[str]
     urls: list[str]
+
+
+class Execution(BaseModel):
+    id: str
+    started: str
+    mode: str
+    status: str
+    duration_ms: int | None
+    vintage: str | None
+    details: dict[str, dict]
+    error: str | None
+
+
+class Pipeline(BaseModel):
+    runs: list[Execution]
+    freshness: list[dict]

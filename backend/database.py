@@ -4,8 +4,8 @@ import os
 from datetime import UTC, datetime
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, URL, Float, String, create_engine, delete, insert, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy import JSON, URL, Float, ForeignKey, String, create_engine, delete, insert, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from backend.catalog import ROOT
 
@@ -18,7 +18,7 @@ def configured_url():
     if os.getenv("POSTGRES_HOST"):
         return URL.create(
             "postgresql+psycopg",
-            username="exportiq",
+            username=os.getenv("POSTGRES_USER", "exportiq"),
             password=os.environ["POSTGRES_PASSWORD"],
             host=os.environ["POSTGRES_HOST"],
             database="exportiq",
@@ -26,7 +26,7 @@ def configured_url():
     return f"sqlite:///{ROOT}/data/exportiq.db"
 
 
-engine = create_engine(configured_url(), pool_pre_ping=True)
+engine = create_engine(configured_url(), pool_pre_ping=True, hide_parameters=True)
 logger = logging.getLogger("exportiq")
 logger.setLevel(logging.INFO)
 if not logger.handlers:
@@ -58,28 +58,56 @@ class Batch(Base):
     details: Mapped[dict] = mapped_column(JSON)
 
 
+class Vintage(Base):
+    __tablename__ = "vintages"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[bytes]
+    created: Mapped[str]
+
+
+class Run(Base):
+    __tablename__ = "pipeline_runs"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    mode: Mapped[str]
+    started: Mapped[str] = mapped_column(index=True)
+    status: Mapped[str]
+    duration_ms: Mapped[int | None]
+    details: Mapped[dict] = mapped_column(JSON)
+    vintage: Mapped[str | None] = mapped_column(ForeignKey("vintages.digest"))
+    error: Mapped[str | None]
+
+
+class Migration(Base):
+    __tablename__ = "schema_versions"
+    version: Mapped[int] = mapped_column(primary_key=True)
+
+
 def persist(bundles, db=engine):
-    Base.metadata.create_all(db)
-    with Session(db) as session, session.begin():
-        for b in bundles:
-            session.execute(delete(Observation).where(Observation.source == b.source))
-            session.execute(
-                insert(Observation),
-                [dict(source=b.source, **r.model_dump()) for r in b.rows],
+    from pipelines.runner import execute
+
+    return execute(db, "provided", bundles=bundles)
+
+
+def replace(session, bundles):
+    for b in bundles:
+        session.execute(delete(Observation).where(Observation.source == b.source))
+        session.execute(
+            insert(Observation),
+            [dict(source=b.source, **r.model_dump()) for r in b.rows],
+        )
+        session.merge(
+            Batch(
+                source=b.source,
+                ingested=b.ingested.isoformat(),
+                details=dict(
+                    count=len(b.rows),
+                    missing=b.missing,
+                    duplicates=b.duplicates,
+                    urls=b.urls,
+                    latest=max(r.period for r in b.rows),
+                ),
             )
-            session.merge(
-                Batch(
-                    source=b.source,
-                    ingested=b.ingested.isoformat(),
-                    details=dict(
-                        count=len(b.rows),
-                        missing=b.missing,
-                        duplicates=b.duplicates,
-                        urls=b.urls,
-                        latest=max(r.period for r in b.rows),
-                    ),
-                )
-            )
+        )
 
 
 def series(session, markets=None):

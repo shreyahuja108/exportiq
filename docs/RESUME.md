@@ -1,5 +1,5 @@
 # ExportIQ
 
-- Integrated Statistics Canada, World Bank and Bank of Canada data into a validated Python pipeline with 8,959 observations across 12 markets and Canadian trade totals.
-- Built ten FastAPI endpoints and a six-page React dashboard with market comparisons, FX volatility, configurable risk indicators and evidence-linked reports.
-- Verified SQLite and PostgreSQL data access, with 52 passing Python tests and five Chromium workflows covering the dashboard and error recovery.
+- Integrated three public sources into a Python pipeline with 8,959 observations, immutable data vintages, transactional recovery and refresh monitoring.
+- Evaluated four monthly trade forecasting models across 72 market, flow and horizon combinations using chronological validation and held-out errors, and implemented prior-only anomaly detection.
+- Built a 12-page React dashboard and 17 FastAPI endpoints for trade analysis, currency stress tests and portfolio comparisons, verified with 90 Python tests and ten Chromium workflows on SQLite and PostgreSQL.

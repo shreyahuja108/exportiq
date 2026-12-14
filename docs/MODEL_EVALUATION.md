@@ -1,0 +1,46 @@
+# Recorded model evaluation
+
+## Reproduction
+
+Run these commands at the project root after installing the Python development lock.
+
+```bash
+.venv/bin/python -m scripts.evaluate > evaluation.local.csv
+.venv/bin/python -m scripts.diagnostics > diagnostics.local.csv
+diff docs/evaluation.csv evaluation.local.csv
+diff docs/diagnostics.csv diagnostics.local.csv
+.venv/bin/python -m pytest -q tests/test_forecast.py tests/test_anomalies.py
+```
+
+Both programs read the checked-in compressed snapshot, independent of the active database. Snapshot SHA-256 is `b32b25ce021bc231a2728bcc381c5dafdad4aa8436d512dabe530c9f5bb1c845`. Results below use 154 consecutive observations per flow from January 2014 through October 2026. The final test year runs from November 2025 through October 2026. The [methodology](ML_METHODOLOGY.md) specifies origins, transformations and limitations.
+
+## What happened on the test year
+
+The [full score table](evaluation.csv) has 288 rows. Each of 12 markets, two flows and three horizons produces four model evaluations. The validation rule selected smoothing 51 times, ridge 19 times, seasonal naive once and seasonal ARIMA once. Selected models beat the seasonal baseline on test MAE in 60 comparisons, tied once and lost 11 times.
+
+| Strategy | Mean test MAE | Mean test RMSE | Mean test MAPE |
+|---|---:|---:|---:|
+| Seasonal naive | 876.74 | 988.70 | 21.08% |
+| Exponential smoothing | 502.14 | 620.15 | 15.39% |
+| Seasonal ARIMA | 764.50 | 903.09 | 18.69% |
+| Lag ridge | 576.04 | 686.68 | 18.17% |
+| Lowest validation MAE | 590.93 | 696.86 | 16.13% |
+
+These are equal-weight means of 72 per-task metrics. MAE and RMSE are in CAD millions. Large partners dominate the dollar scale. Averaging per-task RMSE differs from taking a square root after pooling errors.
+
+**Always using smoothing would have had lower mean error in this particular test year.** The app keeps the pre-test selection rule. Changing it after seeing these results would require a new untouched period for evaluation. For US exports at six months, seasonal naive won validation with MAE 3,446.54 versus 3,724.91 for smoothing. In the test year those errors were 9,369.31 and 4,805.57 respectively.
+
+| Flow | Horizon | Test origins | Baseline MAE | Selected MAE | Selected RMSE | Selected MAPE | Interval coverage |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Exports | 3 | 10 | 1,222.18 | 527.36 | 661.52 | 18.17% | 70.56% |
+| Exports | 6 | 7 | 1,222.48 | 1,042.56 | 1,179.66 | 19.17% | 61.51% |
+| Exports | 12 | 1 | 1,181.03 | 815.00 | 984.70 | 19.02% | 63.89% |
+| Imports | 3 | 10 | 546.73 | 271.58 | 354.40 | 11.90% | 78.89% |
+| Imports | 6 | 7 | 536.75 | 425.54 | 486.01 | 13.97% | 70.24% |
+| Imports | 12 | 1 | 551.26 | 463.51 | 514.88 | 14.54% | 61.81% |
+
+The nominal 90% intervals averaged **67.81% coverage** across tasks. The lowest was 8.33% for 12-month Netherlands imports. There is only one complete 12-month test path per series. Treat bounds as experimental historical error ranges. A future study should separate model selection from interval calibration, allow scale to change and score new vintages without tuning on this year.
+
+## Anomaly review
+
+[Recorded counts](diagnostics.csv) use the default thresholds, with no interior calendar gaps. For exports, 38 median flags and 86 forest flags coincided 24 times, leaving 100 flagged observations among 1,416 eligible. For imports, 42 median flags and 77 forest flags coincided 19 times, also leaving 100 among 1,416. The forest had sufficient history for 1,128 points per flow. These counts describe review workload. No accuracy, causal attribution or outcomes were established.

@@ -2,6 +2,7 @@
 
 import io
 import time
+from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from zipfile import ZipFile
 
@@ -14,6 +15,9 @@ from backend.database import log
 
 STAT = "https://www150.statcan.gc.ca/n1/tbl/csv/12100011-eng.zip"
 VALET = "https://www.bankofcanada.ca/valet/observations/group/FX_RATES_DAILY/json?recent=365"
+
+
+retry_count = ContextVar("retry_count", default=0)
 
 
 def fetch(client, url):
@@ -31,6 +35,7 @@ def fetch(client, url):
                 raise
             if attempt == 2:
                 raise
+            retry_count.set(retry_count.get() + 1)
             log("retry", url=url, attempt=attempt + 1)
             time.sleep(2**attempt)
 

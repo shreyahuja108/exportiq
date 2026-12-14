@@ -1,52 +1,57 @@
 import os
-import time
 from contextlib import asynccontextmanager
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend import schemas
+from backend.analyst import Answer, Question, analyze, configured_provider
 from backend.analytics import DEFAULT, overview, profile, risk
+from backend.anomalies import Detection, detect
 from backend.catalog import MARKETS, METRICS, SOURCES, source_for
-from backend.database import Base, Batch, engine, log, persist, series
+from backend.database import Batch, Run, engine, log, series
+from backend.forecast import Forecast, forecast
 from backend.reports import report
+from backend.scenarios import Comparison, Exposure, Impact, Portfolio, diversify, stress
+from backend.security import Guard
 
 
 @asynccontextmanager
 async def lifespan(app):
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        empty = session.scalar(select(Batch)) is None
-    if empty and os.getenv("AUTO_SEED", "true").lower() == "true":
-        from pipelines.ingest import read_snapshot
+    if os.getenv("INIT_SCHEMA", "true").lower() == "true":
+        from pipelines.bootstrap import initialize
 
-        persist(read_snapshot(), engine)
-        log("snapshot_loaded")
+        initialize(engine)
     yield
 
 
 app = FastAPI(
     title="ExportIQ",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
     description="Canadian merchandise trade in CAD millions. Scores are illustrative analytical indicators, not validated financial risk ratings.",
 )
 
 
-@app.middleware("http")
-async def timing(request: Request, call_next):
-    start = time.monotonic()
-    response = await call_next(request)
-    log(
-        "request",
-        method=request.method,
-        route=getattr(request.scope.get("route"), "path", "unknown"),
-        status=response.status_code,
-        ms=round(1000 * (time.monotonic() - start)),
-    )
-    return response
+app.add_middleware(Guard)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    # Do not echo questions, scenario amounts or non-JSON floating-point values.
+    return JSONResponse({"detail": [{"loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]}, 422)
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error(request, exc):
+    log("database_error", error=type(exc).__name__)
+    return JSONResponse({"detail": "Database unavailable"}, 503)
 
 
 def get_db():
@@ -201,3 +206,79 @@ def quality(db: DB):
         )
         for b in db.scalars(select(Batch).order_by(Batch.source))
     ]
+
+
+@app.get("/api/forecast/{code}", response_model=Forecast)
+def trade_forecast(
+    code: str,
+    db: DB,
+    horizon: Literal["3", "6", "12"] = "6",
+    metric: Literal["exports", "imports"] = "exports",
+):
+    """Experimental Statistics Canada paths and rolling scores in CAD millions."""
+    data = require(series(db, [validate(code)]), code)
+    try:
+        return forecast(data.get(metric, {}), int(horizon))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/anomalies/{code}", response_model=Detection)
+def anomalies(
+    code: str,
+    db: DB,
+    metric: Literal["exports", "imports"] = "exports",
+    threshold: Annotated[float, Query(ge=1, le=10)] = 3.5,
+    cutoff: Annotated[float, Query(ge=0.5, le=1)] = 0.65,
+):
+    """Prior-only rolling median and Isolation Forest diagnostics. No labelled accuracy."""
+    data = require(series(db, [validate(code)]), code)
+    return detect(data.get(metric, {}), threshold, cutoff)
+
+
+@app.post("/api/stress", response_model=list[Impact])
+def stress_test(cases: Annotated[list[Exposure], Body(min_length=1, max_length=6)], db: DB):
+    """Compare hypothetical CAD equivalents. Positive appreciation means more foreign units per CAD."""
+    data = series(db, [c.code for c in cases])
+    results = [stress(c, data) for c in cases]
+    if None in results:
+        raise HTTPException(503, "Missing currency quotes")
+    return results
+
+
+@app.post("/api/diversification", response_model=Comparison)
+def portfolio_comparison(portfolio: Portfolio, db: DB):
+    """Compare illustrative percentage allocations and market shocks. No recommendations."""
+    return diversify(portfolio, series(db))
+
+
+@app.get("/api/pipeline", response_model=schemas.Pipeline)
+def pipeline(
+    db: DB, limit: Annotated[int, Query(ge=1, le=100)] = 20, offset: Annotated[int, Query(ge=0)] = 0
+):
+    """Recent runs and source collection age. No administrative operations."""
+    runs = db.scalars(select(Run).order_by(Run.started.desc()).offset(offset).limit(limit)).all()
+    checks = []
+    for item in freshness(db):
+        age = (datetime.now(UTC) - datetime.fromisoformat(item["ingested"])).days
+        days = {"Bank of Canada": 7, "Statistics Canada": 45, "World Bank": 365}[item["source"]]
+        checks.append(dict(**item, age=age, limit=days, stale=age > days or age < 0))
+    return dict(runs=runs, freshness=checks)
+
+
+@app.post("/api/analyst", response_model=Answer)
+def analyst(question: Question, db: DB, request: Request):
+    """Ask about selected markets. Optional private provider can only rank retrieved facts."""
+    return analyze(
+        question, series(db), configured_provider(request.headers.get("x-analyst-token"))
+    )
+
+
+@app.get("/api/ready", response_model=schemas.Health)
+def readiness(db: DB):
+    """Require a reachable database with all three sources and an active national timeline."""
+    if set(db.scalars(select(Batch.source))) != set(SOURCES) or not series(db, ["ALL"]).get(
+        "ALL", {}
+    ).get("exports"):
+        raise HTTPException(503, "Required data unavailable")
+    return {"status": "ok", "loaded": True}

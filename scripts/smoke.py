@@ -25,7 +25,32 @@ def check(origin):
         assert len(fetch("risk/" + code)["parts"]) == 3
         assert fetch("reports/" + code)["evidence"]
         assert len(fetch("freshness")) == len(fetch("quality")) == 3
-        print("All 10 endpoints returned expected evidence.")
+        assert fetch("ready")["loaded"]
+        assert fetch("pipeline")["runs"]
+        assert len(fetch("forecast/" + code + "?horizon=12")["predictions"]) == 12
+        assert fetch("anomalies/" + code)["evaluated"] > 0
+
+        def post(path, payload):
+            response = client.post("/api/" + path, json=payload)
+            response.raise_for_status()
+            return response.json()
+
+        assert (
+            post(
+                "stress",
+                [dict(code=code, revenue=100, costs=50, exposed=100, hedge=100, appreciation=5)],
+            )[0]["net_change"]
+            == 0
+        )
+        assert (
+            post(
+                "diversification",
+                dict(current={code: 100}, proposed={code: 50, second["code"]: 50}),
+            )["hhi_change"]
+            == -5000
+        )
+        assert post("analyst", dict(codes=[code], question="What is GDP growth?"))["evidence"]
+        print("All 17 endpoints returned expected evidence.")
 
 
 if __name__ == "__main__":

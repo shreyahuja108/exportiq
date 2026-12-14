@@ -1,4 +1,4 @@
-# ExportIQ
+# ExportIQ V2
 
 **Canadian export intelligence for comparing international markets.** An independent educational project with no affiliation to Export Development Canada (EDC).
 
@@ -6,9 +6,15 @@ A Canadian exporter can see a surge in shipments without knowing whether the des
 
 ![ExportIQ overview with Canadian trade flows, destination shares and market indicators](docs/overview.png)
 
+## V2 highlights
+
+Explore 12 dashboard pages and 17 read-only or calculation endpoints. Choose an export or import history, check the selected forecast against three alternatives, inspect unusual months, test a hedge or reallocation and ask for dated evidence. The monitor records refreshes and immutable data vintages.
+
+The validation-selected model beat seasonal naive on held-out MAE in 60 of 72 comparisons. **Nominal 90% intervals averaged only 67.81% test coverage.** Forecasts are experimental and provide no financial advice or validated commercial predictions. See [all results](docs/MODEL_EVALUATION.md) and [V2 handover](HANDOVER_V2.md).
+
 ## Run locally
 
-Use Python 3.14 with venv, Node 22.22 or compatible, npm, Bash and curl. Run commands from the repository root. No account, API key or database server is needed for local use.
+On a Unix workstation use Python 3.14 with venv, Node 22.22 or compatible, npm, Bash and curl. Run commands from the repository root. No account, API key or database server is needed for local use.
 
 ```bash
 python3 -m venv .venv
@@ -19,7 +25,7 @@ scripts/dev.sh
 
 Open the [dashboard](http://127.0.0.1:5173) and [interactive API reference](http://127.0.0.1:8000/docs). Stop with Ctrl+C. If the ports are occupied, run `API_PORT=8100 WEB_PORT=5174 scripts/dev.sh` and open [port 5174](http://127.0.0.1:5174). The launcher starts both servers on loopback.
 
-On first startup FastAPI initializes SQLite at `data/exportiq.db` from [the bundled public observations](data/README.md). Once dependencies are installed the application can run offline. It retains existing data on restart.
+For a V1 installation, [back up the database before migration](docs/DATA_ENGINEERING.md). On first startup FastAPI initializes SQLite at `data/exportiq.db` from [the bundled public observations](data/README.md). Once dependencies are installed the application can run offline. It retains existing data on restart.
 
 | Command | Effect |
 |---|---|
@@ -27,7 +33,7 @@ On first startup FastAPI initializes SQLite at `data/exportiq.db` from [the bund
 | `.venv/bin/python -m pipelines.ingest --save` | Also regenerate the compressed snapshot for future installations |
 | `.venv/bin/python -m pipelines.ingest --snapshot` | Replace current observations with the bundled vintage, preserving its original timestamps |
 
-Reload the browser after a refresh. A live refresh can take several minutes if providers are slow. Schedule refreshes externally if needed. Run one writer at a time.
+Reload the browser after a refresh. A live refresh can take several minutes if providers are slow. Schedule refreshes externally if needed. The CLI rejects overlapping refreshes. See [scheduling and archived restores](docs/DATA_ENGINEERING.md).
 
 ## Explore the application
 
@@ -37,6 +43,12 @@ Reload the browser after a refresh. A live refresh can take several minutes if p
 - **Risk analysis** shows the weighted contribution of each component and the sensitivity to an additional ten weight units.
 - **Intelligence reports** generates printable briefs with numbered evidence and explicit data limitations. A deterministic rule engine runs locally without an LLM or training step.
 - **Data & methodology** shows ingestion dates, observation dates, quality counts, publisher links and assumptions.
+- **Trade forecasting** includes model evaluation, 3, 6 and 12 month paths, empirical intervals and observed coverage.
+- **Anomaly detection** overlays earlier-data-only MAD and Isolation Forest flags with per-observation explanations.
+- **Currency stress** compares two hypothetical CAD cash flow scenarios with currency and hedge controls.
+- **Diversification** compares weighted indicators, concentration and demand shocks across illustrative allocations.
+- **Market analyst** retrieves facts with evidence IDs and source dates. Optional private LLM ranking is disabled by default.
+- **Pipeline monitor** shows run history, per-source quality counts, retry information and collection-age warnings.
 
 ## Architecture
 
@@ -48,8 +60,19 @@ flowchart LR
   ETL[HTTPX + Pandas + Pydantic] -->|validated bundles| W[SQLAlchemy transaction]
   ETL -->|optional save| S[Compressed JSON snapshot]
   S -->|first boot or restore| W
+  W --> V[(Immutable archives)]
+  W --> H[(Run history)]
+  H --> API
   W --> DB[(SQLite or PostgreSQL)]
   DB --> A[Indicator calculations]
+  DB --> ML[Forecast evaluation and anomaly diagnostics]
+  ML --> API
+  DB --> SCN[Scenario calculators]
+  SCN --> API
+  SCN --> E[Analyst evidence]
+  ML --> E
+  A --> E
+  E --> API
   A --> R[Evidence-based templates]
   R --> API[FastAPI + OpenAPI]
   A --> API
@@ -73,7 +96,7 @@ The **8,959 observations** include 12 markets, with an additional all-countries 
 
 ## API
 
-All routes below are read-only GET requests under `/api`. See [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) for request constraints and typed response schemas.
+The first fourteen routes below are read-only GET requests under `/api`. See [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) for request constraints and typed response schemas.
 
 | Path | Purpose |
 |---|---|
@@ -88,6 +111,15 @@ All routes below are read-only GET requests under `/api`. See [OpenAPI JSON](htt
 | `/freshness` | Source links, latest observations and ingestion times |
 | `/quality` | Counts, source request URLs and metric coverage |
 
+| Additional GET routes | Purpose |
+|---|---|
+| `/ready` | Required source and series checks |
+| `/forecast/JPN?metric=exports&horizon=6` | Experimental paths, comparison and test coverage |
+| `/anomalies/JPN?threshold=3.5&cutoff=0.65` | Prior-only scores and flag reasons |
+| `/pipeline?offset=0&limit=20` | Recent run details and collection-age checks |
+
+Three JSON POSTs compute results without persisting user data. Use `/stress` and `/diversification` for [scenarios](docs/SYSTEM_DESIGN.md), and `/analyst` for [evidence](docs/AI_ARCHITECTURE.md).
+
 Unknown markets and unavailable months return 404. Invalid input returns 422. A profile without loaded data returns 503. An empty overview returns empty arrays so the interface can offer a retry.
 
 ## How to interpret the indicators
@@ -100,7 +132,7 @@ The opportunity score averages capped GDP and shipment growth components. HHI su
 
 ## Verification
 
-The local verification run passed **52 Pytest cases**, **five Chromium tests**, all ten HTTP routes with SQLite and PostgreSQL, Ruff, ESLint and the production TypeScript/Vite build. For exact scope, audits and limitations see [HANDOVER.md](HANDOVER.md).
+V2 verification passed 90 Pytest cases, ten Chromium tests on each database, all 17 HTTP endpoints on SQLite and PostgreSQL, Ruff, ESLint and the production TypeScript/Vite build. See [actual runs and limitations](HANDOVER_V2.md).
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -115,22 +147,10 @@ npm --prefix frontend run build
 
 ## Private deployment and security
 
-For Compose v2, choose an unused local port pair 8000 and 8080. Supply a private password in an ignored .env file or export a fresh random value for a **new** database volume. Keep the same password for subsequent starts.
-
-```bash
-export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-docker compose up --build --wait
-.venv/bin/python scripts/smoke.py http://127.0.0.1:8080
-docker compose exec api python -m pipelines.ingest
-docker compose down
-```
-
-The [Compose dashboard](http://127.0.0.1:8080) and API bind to loopback. PostgreSQL persists in a named volume. For an existing database set `DATABASE_URL` to a private SQLAlchemy `postgresql+psycopg` URL outside Compose. See [.env.example](.env.example). Compose and CI configurations were schema-checked locally. Container execution requires a working Docker daemon and Compose plugin.
-
-This application has no identity or authorization layer. Keep it private. Before shared hosting, add authentication, TLS, least-privilege database roles, rate limits, managed secrets, backups and schema migrations. Keep credentials out of logs and version control. The ingestion CLI reads fixed provider endpoints, validates identifiers, finite values, dates and units, and reads a named ZIP entry without extracting files.
+For private PostgreSQL operation see the [deployment guide](docs/DEPLOYMENT.md). Compose now requires a separate reader password and a one-shot schema bootstrap. Both published ports bind to loopback. Docker execution remains unverified here. Keep the application private. It lacks user authentication. Review [security controls and limits](docs/SECURITY.md).
 
 ## Limits and next steps
 
-Monthly values can be revised. The database keeps the current vintage only. Country aggregates omit customer credit, sector mix, contracts and hedges. There is no loss prediction, backtest or insurance pricing. Useful extensions include point-in-time vintages, product-level trade, freshness alerts, automated source reconciliation and an evaluation dataset for the scoring assumptions.
+Country aggregates omit sector mix and buyer credit. Data can be revised. Historical evaluation uses a single revised vintage. Confidence in intervals requires further calibration and genuinely new observations. Future work includes prospective scoring across archived releases, labelled anomaly review and product-level trade. No loss prediction or insurance pricing is provided.
 
-[Technical guide](docs/TECHNICAL_GUIDE.md) · [Interview preparation](docs/INTERVIEW_PREP.md) · [Verified résumé bullets](docs/RESUME.md) · [Handover](HANDOVER.md)
+[Technical guide](docs/TECHNICAL_GUIDE.md) · [System design](docs/SYSTEM_DESIGN.md) · [ML methodology](docs/ML_METHODOLOGY.md) · [Interview preparation](docs/V2_INTERVIEW_PREP.md) · [Verified résumé bullets](docs/RESUME.md) · [Handover](HANDOVER_V2.md)

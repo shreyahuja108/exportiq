@@ -1,6 +1,12 @@
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChartSpline,
+  ScanLine,
+  Coins,
+  PieChart,
+  MessagesSquare,
+  Activity,
   LayoutDashboard,
   Globe2,
   Columns3,
@@ -22,12 +28,22 @@ import { Overview } from "./Overview";
 import { Explorer, Compare, Risks, Reports, Sources } from "./Pages";
 import { Flag, State } from "./common";
 
+import { Forecasts, Anomalies } from "./Models";
+import { Stress, Diversification, type Scenario } from "./Simulators";
+import { Analyst, Pipeline } from "./Intelligence";
+
 const nav = [
   ["overview", "Overview", LayoutDashboard],
   ["explorer", "Country explorer", Globe2],
   ["compare", "Market comparison", Columns3],
   ["risk", "Risk analysis", ShieldCheck],
+  ["forecast", "Trade forecasting", ChartSpline],
+  ["anomalies", "Anomaly detection", ScanLine],
+  ["stress", "Currency stress", Coins],
+  ["diversify", "Diversification", PieChart],
+  ["analyst", "Market analyst", MessagesSquare],
   ["reports", "Intelligence reports", FileText],
+  ["pipeline", "Pipeline monitor", Activity],
   ["sources", "Data & methodology", Database],
 ] as const;
 function SearchBox({ markets }: { markets: Market[] }) {
@@ -106,6 +122,11 @@ function App() {
   const [hash, go] = useState(location.hash);
   const [mobile, toggle] = useState(false);
   const [collapsed, collapse] = useState(false);
+  const [scenario, saveScenario] = useState<Scenario>();
+  function explain(input: Scenario) {
+    saveScenario(input);
+    location.hash = "analyst/" + ("code" in input ? input.code : current.code);
+  }
   const [period, setPeriod] = useState("");
   const [route, code] = hash.slice(1).split("/");
   const page = nav.find((n) => n[0] === route)?.[0] ?? "overview";
@@ -165,14 +186,24 @@ function App() {
         <nav>
           {nav.map(([id, label, Icon], i) => (
             <div key={id}>
-              {[0, 4].includes(i) && (
-                <h3>{i === 0 ? "Workspace" : "Resources"}</h3>
+              {[0, 4, 8].includes(i) && (
+                <h3>
+                  {i === 0 ? "Workspace" : i === 4 ? "Analytics" : "Resources"}
+                </h3>
               )}
               <a
                 href={
                   "#" +
                   id +
-                  (["explorer", "risk", "reports"].includes(id) && current
+                  ([
+                    "explorer",
+                    "risk",
+                    "reports",
+                    "forecast",
+                    "anomalies",
+                    "analyst",
+                    "stress",
+                  ].includes(id) && current
                     ? "/" + current.code
                     : "")
                 }
@@ -234,6 +265,8 @@ function App() {
         <main>
           {page === "sources" ? (
             <Sources sources={sources} method={code === "method"} />
+          ) : page === "pipeline" ? (
+            <Pipeline />
           ) : !overview.data ? (
             <State {...overview} />
           ) : !markets.length ? (
@@ -249,6 +282,21 @@ function App() {
             <Compare markets={markets} />
           ) : page === "risk" ? (
             <Risks {...props} />
+          ) : page === "forecast" ? (
+            <Forecasts {...props} />
+          ) : page === "anomalies" ? (
+            <Anomalies {...props} />
+          ) : page === "stress" ? (
+            <Stress {...props} explain={explain} />
+          ) : page === "diversify" ? (
+            <Diversification {...props} explain={explain} />
+          ) : page === "analyst" ? (
+            <Analyst
+              key={current.code}
+              {...props}
+              scenario={scenario}
+              clear={() => saveScenario(undefined)}
+            />
           ) : (
             <Reports {...props} />
           )}

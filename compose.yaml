@@ -12,17 +12,37 @@ services:
       interval: 5s
       timeout: 4s
       retries: 15
-  api:
+  bootstrap:
+    command: ["python","-m","pipelines.bootstrap"]
     build:
       context: .
       dockerfile: backend/Dockerfile
     environment:
       POSTGRES_HOST: db
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      READER_PASSWORD: ${READER_PASSWORD:?Set a separate random reader password}
       AUTO_SEED: ${AUTO_SEED:-true}
     depends_on:
       db:
         condition: service_healthy
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: exportiq_reader
+      POSTGRES_PASSWORD: ${READER_PASSWORD:?Set a separate random reader password}
+      INIT_SCHEMA: "false"
+      REQUESTS_PER_MINUTE: ${REQUESTS_PER_MINUTE:-240}
+      PUBLIC_DEMO: ${PUBLIC_DEMO:-false}
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

@@ -1,5 +1,7 @@
 # ExportIQ technical guide
 
+This guide explains the original workflows that remain in V2. Continue with [system design](SYSTEM_DESIGN.md), [data upgrades](DATA_ENGINEERING.md), [models](ML_METHODOLOGY.md) and [the analyst](AI_ARCHITECTURE.md) for the new modules.
+
 ## Start with a question
 
 Imagine an exporter invoicing a Japanese customer in yen. The analyst wants to understand recent shipments, exchange-rate fluctuations and economic growth. Search for Japan, open Country explorer and choose Exchange rate. Now switch to Risk analysis, increase the FX weight and read the contribution table. Open Intelligence reports to see the dated evidence. Changing weights affects the scenario on the risk page only. The report deliberately describes observed conditions.
@@ -40,7 +42,7 @@ A relational table can hold all frequencies because every metric has one fixed c
 | observations | (market, metric, period) | A numeric value and the owning source. ALL is reserved for Canadian trade totals |
 | batches | source | UTC ingestion timestamp plus a JSON object of counts, latest period and request URLs |
 
-The composite primary key enforces uniqueness independently of Python. The writer replaces each owned source set inside a single transaction. Repeating a snapshot gives identical observations and timestamps. Repeating a live request records a new collection time and may incorporate revisions. A full replacement is practical for thousands of rows. It deliberately removes superseded observations outside the new window. There is no immutable history of every vintage.
+The composite primary key enforces uniqueness independently of Python. The writer replaces each owned source set inside a single transaction. Repeating a snapshot gives identical observations and timestamps. Repeating a live request records a new collection time and may incorporate revisions. A full replacement is practical for thousands of rows. It deliberately removes superseded observations outside the new window. V2 archives the normalized input before changing the active projection. See the data engineering guide for the new tables.
 
 A useful reconciliation query works in SQLite and PostgreSQL.
 
@@ -87,7 +89,7 @@ Average cap(50 + 10g) and cap(50 + 2y) where y is year-over-year shipment growth
 
 FastAPI validates query constraints before calling a handler. The database session dependency opens one session per request and closes it afterwards. Pydantic output models document fields and reject malformed responses. The request middleware logs route templates without query strings. The backend offers no public ingestion or database mutation routes.
 
-The intelligence engine receives a market profile. Each usable observation becomes one evidence entry with source, period, label, unit and numeric value. Template text refers to its one-based index. Conditional rules compare signs of growth indicators, mention currency exposure when volatility exists and list missing evidence. A response validator rejects missing sections and reference indices that disagree with the evidence array. Index validation cannot establish factual truth. Constraining the inputs and testing the calculations remain necessary. No LLM, embeddings or learned predictive model are involved.
+The intelligence engine receives a market profile. Each usable observation becomes one evidence entry with source, period, label, unit and numeric value. Template text refers to its one-based index. Conditional rules compare signs of growth indicators, mention currency exposure when volatility exists and list missing evidence. A response validator rejects missing sections and reference indices that disagree with the evidence array. Index validation cannot establish factual truth. Constraining the inputs and testing the calculations remain necessary. This report route uses no LLM or learned model. The separate V2 analyst can optionally rank fixed evidence.
 
 ## Development and debugging
 

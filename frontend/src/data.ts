@@ -70,23 +70,44 @@ export type Report = {
   }[];
 };
 
-export function useData<T>(path: string) {
+export function useData<T>(path: string, payload?: unknown) {
   const [state, set] = useState<{ url: string; data?: T; error?: string }>({
     url: "",
   });
   const [tries, retry] = useState(0);
-  const url = "/api/" + path;
+  const body = JSON.stringify(payload);
+  const url = path + "|" + body;
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort("timeout"), 15000);
-    fetch(url, { signal: controller.signal })
+    fetch("/api/" + path, {
+      signal: controller.signal,
+      ...(body
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+          }
+        : {}),
+    })
       .then(async (r) => {
-        if (!r.ok)
+        if (!r.ok) {
+          if (r.status === 422) {
+            const { detail } = await r.json();
+            throw Error(
+              typeof detail === "string"
+                ? detail
+                : "Check amounts, percentages and selected markets.",
+            );
+          }
+          if (r.status === 429)
+            throw Error("Request limit reached. Retry in one minute.");
           throw Error(
             r.status === 503
               ? "Data unavailable. Run the ingestion pipeline."
               : "Could not load this view. Check the API connection.",
           );
+        }
         return r.json();
       })
       .then((data) => {
@@ -99,7 +120,7 @@ export function useData<T>(path: string) {
       })
       .finally(() => clearTimeout(timeout));
     return () => controller.abort();
-  }, [url, tries]);
+  }, [url, path, body, tries]);
   return {
     ...(state.url === url ? state : {}),
     retry: () => {

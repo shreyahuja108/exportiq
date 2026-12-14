@@ -20,3 +20,5 @@ playwright-report/
 .aws/
 .codex/
 .agents/
+
+*.local.csv
