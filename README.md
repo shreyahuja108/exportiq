@@ -2,7 +2,7 @@
 
 **ExportIQ helps Canadian exporters compare markets, stress-test currency exposure and trace each reported result back to dated public evidence.**
 
-[![ExportIQ checks](https://github.com/shreyahuja108/exportiq/actions/workflows/ci.yml/badge.svg?branch=development%2Fv3)](https://github.com/shreyahuja108/exportiq/actions/workflows/ci.yml) **[V3.0.0](frontend/package.json)** · Independent research prototype · No affiliation with Export Development Canada (EDC)
+[![ExportIQ checks](https://github.com/shreyahuja108/exportiq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shreyahuja108/exportiq/actions/workflows/ci.yml) **[V3.0.0](frontend/package.json)** · Independent research prototype · No affiliation with Export Development Canada (EDC)
 
 [Preview](#application-preview) · [Quick start](#getting-started) · [Architecture](#architecture) · [Forecast results](#forecasting-and-evaluation) · [Verification](#engineering-quality-and-verification) · [Documentation](#documentation-index)
 
@@ -186,10 +186,10 @@ Aggregate CSV comparisons remain byte-exact. Archived institutional content must
 
 ## Getting started
 
-Use a Unix-like shell with Git, Python 3.14 and venv, Node.js 22.22, npm, Bash and curl. Repository access may be required. From a new checkout, use the V3 branch and run subsequent commands from the repository root.
+Use a Unix-like shell with Git, Python 3.14 and venv, Node.js 22.22, npm, Bash and curl. Repository access may be required. Run subsequent commands from the repository root.
 
 ```bash
-git clone --branch development/v3 https://github.com/shreyahuja108/exportiq.git
+git clone https://github.com/shreyahuja108/exportiq.git
 cd exportiq
 python3.14 -m venv .venv
 source .venv/bin/activate
