@@ -63,3 +63,31 @@ Run `scripts/reproduce.sh` with the project virtual environment active. It compa
 Four-way selection lost to naive on 8 then 12 tasks and chose smoothing 45 then 50 times. Removing one largest absolute error per task reduces mean MAE to 444.11 then 481.19. The simpler selector takes the smaller recorded selection MAE of naive and smoothing with naive first for ties. Fixed smoothing had the lowest mean dollar error of these strategies in both blocks. This retrospective observation cannot establish future superiority. Coverage fell substantially despite wider mean bands. The [prospective protocol](ML_METHODOLOGY.md) has no results.
 
 [Synthetic events](injections.csv) yielded 44 of 72 hits for MAD, 8 for Isolation Forest and 44 for the union. Among hits the union averaged 0.045 months delay and flagged 102 injected months in total. The forest added zero event detections and eight additional alerts outside the windows. The union flagged 118 of 1,152 eligible quiet months. Keep the forest exploratory. The repeated synthetic histories share structure and these counts cannot estimate real-world precision.
+
+### Reproduction contract
+
+`scripts/reproduce.sh` reads committed references without overwriting them. Evaluation,
+diagnostics, injections and V3 statistics retain byte comparison at their published
+precision. Statistics are recomputed from the committed V3 ledger. Archive checksum
+verification remains exact and independent of forecast comparison.
+
+For the two full-precision gzip ledgers, `scripts/compare_origins.py` checks the
+decompressed CSV schema, order, unique forecast keys and row count. Observations,
+dates, selection flags and all other discrete fields must match exactly. Only
+evaluation rows have bounds in these benchmarks. Empty cells elsewhere and
+nonfinite numbers fail. The first mismatch stops verification.
+
+Hosted run 49968452253 changed 4,656 of 56,448 V2 rows. The maximum absolute
+prediction, residual or bound difference was 2.19e-11 CAD million or less.
+Changing only the local OpenBLAS kernel also changed ridge and seasonal ARIMA
+results. Dot products and linear solves can accumulate binary64 rounding errors
+in different orders. The hosted kernel was not recorded.
+
+Calculated amounts use the larger of 5e-11 CAD million (0.005 cents, allowing
+for subtraction near zero) and 2e-15 times the larger magnitude (roughly nine
+binary64 machine epsilons). Seasonal scales use only the relative tolerance.
+Squared errors are compared in original units via square roots because squaring
+amplifies absolute differences at large errors. Each ledger must also reconstruct
+residuals and absolute errors exactly from its own prediction and observation,
+and squared errors within 5e-16 relative to residual times residual. These checks
+do not permit a different model choice even in a near tie.
