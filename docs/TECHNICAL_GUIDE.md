@@ -1,6 +1,6 @@
 # ExportIQ technical guide
 
-This guide explains the original workflows that remain in V2. Continue with [system design](SYSTEM_DESIGN.md), [data upgrades](DATA_ENGINEERING.md), [models](ML_METHODOLOGY.md) and [the analyst](AI_ARCHITECTURE.md) for the new modules.
+This guide explains the original workflows that remain in V3. Continue with [system design](SYSTEM_DESIGN.md), [data upgrades](DATA_ENGINEERING.md), [models](ML_METHODOLOGY.md) and [the analyst](AI_ARCHITECTURE.md) for the new modules.
 
 ## Start with a question
 
@@ -42,7 +42,7 @@ A relational table can hold all frequencies because every metric has one fixed c
 | observations | (market, metric, period) | A numeric value and the owning source. ALL is reserved for Canadian trade totals |
 | batches | source | UTC ingestion timestamp plus a JSON object of counts, latest period and request URLs |
 
-The composite primary key enforces uniqueness independently of Python. The writer replaces each owned source set inside a single transaction. Repeating a snapshot gives identical observations and timestamps. Repeating a live request records a new collection time and may incorporate revisions. A full replacement is practical for thousands of rows. It deliberately removes superseded observations outside the new window. V2 archives the normalized input before changing the active projection. See the data engineering guide for the new tables.
+The composite primary key enforces uniqueness independently of Python. The writer replaces each owned source set inside a single transaction. Repeating a snapshot gives identical observations and timestamps. Repeating a live request records a new collection time and may incorporate revisions. A full replacement is practical for thousands of rows. V3 rejects historical loss except for qualified rolling FX windows and explicit restores. The archive, active pointer and staged rows commit together. See the data engineering guide for the new tables.
 
 A useful reconciliation query works in SQLite and PostgreSQL.
 
@@ -89,7 +89,7 @@ Average cap(50 + 10g) and cap(50 + 2y) where y is year-over-year shipment growth
 
 FastAPI validates query constraints before calling a handler. The database session dependency opens one session per request and closes it afterwards. Pydantic output models document fields and reject malformed responses. The request middleware logs route templates without query strings. The backend offers no public ingestion or database mutation routes.
 
-The intelligence engine receives a market profile. Each usable observation becomes one evidence entry with source, period, label, unit and numeric value. Template text refers to its one-based index. Conditional rules compare signs of growth indicators, mention currency exposure when volatility exists and list missing evidence. A response validator rejects missing sections and reference indices that disagree with the evidence array. Index validation cannot establish factual truth. Constraining the inputs and testing the calculations remain necessary. This report route uses no LLM or learned model. The separate V2 analyst can optionally rank fixed evidence.
+The intelligence engine receives a market profile. Each usable observation becomes one evidence entry with source, period, label, unit and numeric value. Template text refers to its one-based index. Conditional rules compare signs of growth indicators, mention currency exposure when volatility exists and list missing evidence. A response validator checks sections, citation indices, claim inputs and canonical wording. Before rendering, each claim is also checked against the request dataset. Constraining the inputs and testing the calculations remain necessary. This report route uses no LLM or learned model. The separate V2 analyst can optionally rank fixed evidence.
 
 ## Development and debugging
 
@@ -110,3 +110,19 @@ The intelligence engine receives a market profile. Each usable observation becom
 | The user can complete an analysis in a browser | Five Playwright flows covering all six pages |
 | Both supported databases serve the public contract | HTTP smoke script executed on both engines |
 | Packaging and operation are documented | Compose file, CI workflow and handover with verification limits |
+
+## V3 request contracts
+
+Think of an observation as a coordinate in a table. A date selects a cell, while a vintage selects a saved copy of the table. A report about October can change after a November correction even when the observation month stays fixed. To repeat it you need both dates, the market, the method version and the software that implemented it.
+
+1. Start with GET /api/vintages. Each item has a digest and first_run. The active field identifies the current projection. Append vintage to a report, market, history, overview, comparison, risk, forecast, anomaly, scenario, analyst, quality or freshness URL to read a specific archive. Public-demo mode excludes archives. Operational pipeline and health checks always describe the live service.
+2. The dependency in backend/main.py holds a SQLite read transaction or PostgreSQL repeatable-read snapshot. It adds X-Data-Vintage and X-Method-Version to analytical responses. A selected archive supplies its own data through backend/vintages.py. Unknown digests return 404, malformed digests 422 and integrity failures 503. GET /api/revisions compares two successful digests. Pipeline monitor shows counts and the first twenty changes.
+3. Profiles report dates.exports and dates.imports independently. dates.trade remains the export-month alias. The overview uses a national common month. An explicit period on reports and comparisons pins trade only. Unavailable evidence is absent or null. Historical trade does not roll back macroeconomic or FX observations.
+4. GET /api/compare and /api/risk/{code} support mode=latest and mode=common. Latest uses each series independently. Common uses the latest shared growth and inflation year plus 61 shared FX dates across the selected comparison markets or all catalogue markets for rankings. Other series intersect separately. Insufficient shared risk observations return 422. Trade and FX remain different frequencies.
+5. For the risk response inspect parts, warnings, scenarios and dates. Scores keep the original heuristic-v1 scale. Default, custom and three 60/20/20 emphasis cases compare rounded scores. Rank one has the highest illustrative risk. Ties share a competition rank, leaving a gap after ties. Rank change equals default rank minus scenario rank. Score change equals scenario score minus default score. Missing scores have no rank. A wide range signals dependence on assumptions.
+6. The growth penalty reaches 100 at −5% and zero at +5%. Absolute inflation assigns the same penalty to deflation and inflation and treats zero as optimal. FX annualization assumes comparable trading days. Correlated indicators may double-count stresses. Missing inputs change effective weights. These choices have no fitted link to buyer defaults, losses or optimal allocations.
+7. Reports carry parameters, method, vintage, claims, numbered evidence and rendered sections. The risk controls remain separate from observed report text. The overview CSV uses the default heuristic and carries its weights and digest. Browser state lives in memory. Switching archives resets controls to avoid carrying an unavailable month into another dataset. Use Explain to pass hypothetical cases to the analyst. Refreshing clears them.
+
+## Reading a model experiment
+
+Open scripts/origins.py. An origin is the final training month and lead one means the next month. The generator freezes a choice before evaluation, saves the scale of the training data and emits each prediction with its eventual outcome. Follow one row into scripts/statistics_v3.py and compare it to tests/test_statistics.py. The residual is prediction minus observation, so a negative number means the model undershot. Paths overlap, making the number of rows much larger than the number of independent time periods. Refer to [the methodology](ML_METHODOLOGY.md) before interpreting performance.

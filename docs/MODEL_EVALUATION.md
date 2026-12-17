@@ -44,3 +44,22 @@ The nominal 90% intervals averaged **67.81% coverage** across tasks. The lowest 
 ## Anomaly review
 
 [Recorded counts](diagnostics.csv) use the default thresholds, with no interior calendar gaps. For exports, 38 median flags and 86 forest flags coincided 24 times, leaving 100 flagged observations among 1,416 eligible. For imports, 42 median flags and 77 forest flags coincided 19 times, also leaving 100 among 1,416. The forest had sufficient history for 1,128 points per flow. These counts describe review workload. No accuracy, causal attribution or outcomes were established.
+
+## V3 evidence beside the V2 benchmark
+
+Run `scripts/reproduce.sh` with the project virtual environment active. It compares all CSVs including decompressed [V2](origins_v2.csv.gz) and [V3](origins_v3.csv.gz) ledgers and runs [the summary script](../scripts/findings.py). The V2 ledger independently reproduces the historical table to its six decimal places in [the reconstruction test](../tests/test_origins.py). See [the V3 scoring table](statistics_v3.csv) for market, flow, horizon, lead, training scale metrics and failures. Each row below averages 72 task metrics, with nominal 90% historical error bands. Dollar figures are CAD millions.
+
+| Evaluation end | Strategy | MAE | MASE | RMSSE | Coverage | Width |
+|---|---|---:|---:|---:|---:|---:|
+| Oct 2025 | Separated selection | 478.97 | 1.055 | 0.955 | 84.86% | 1436.86 |
+| Oct 2025 | Naive or smoothing | 483.28 | 1.030 | 0.931 | 84.78% | 1241.56 |
+| Oct 2025 | Fixed smoothing | 468.11 | 1.003 | 0.910 | 84.28% | 1097.76 |
+| Oct 2025 | Seasonal naive | 532.53 | 1.348 | 1.202 | 87.03% | 1999.85 |
+| Oct 2026 | Separated selection | 516.48 | 1.473 | 1.325 | 71.38% | 1501.66 |
+| Oct 2026 | Naive or smoothing | 514.02 | 1.415 | 1.278 | 73.02% | 1479.16 |
+| Oct 2026 | Fixed smoothing | 502.14 | 1.392 | 1.258 | 73.21% | 1460.68 |
+| Oct 2026 | Seasonal naive | 876.74 | 1.988 | 1.771 | 68.91% | 1678.03 |
+
+Four-way selection lost to naive on 8 then 12 tasks and chose smoothing 45 then 50 times. Removing one largest absolute error per task reduces mean MAE to 444.11 then 481.19. The simpler selector takes the smaller recorded selection MAE of naive and smoothing with naive first for ties. Fixed smoothing had the lowest mean dollar error of these strategies in both blocks. This retrospective observation cannot establish future superiority. Coverage fell substantially despite wider mean bands. The [prospective protocol](ML_METHODOLOGY.md) has no results.
+
+[Synthetic events](injections.csv) yielded 44 of 72 hits for MAD, 8 for Isolation Forest and 44 for the union. Among hits the union averaged 0.045 months delay and flagged 102 injected months in total. The forest added zero event detections and eight additional alerts outside the windows. The union flagged 118 of 1,152 eligible quiet months. Keep the forest exploratory. The repeated synthetic histories share structure and these counts cannot estimate real-world precision.

@@ -33,7 +33,10 @@ def provision(db):
             sql.SQL("ALTER ROLE exportiq_reader PASSWORD {}").format(sql.Literal(verifier.decode()))
         )
         raw.execute("GRANT USAGE ON SCHEMA public TO exportiq_reader")
-        raw.execute("GRANT SELECT ON batches, observations, pipeline_runs TO exportiq_reader")
+        raw.execute(
+            "GRANT SELECT ON batches, observations, pipeline_runs, active_vintage TO exportiq_reader"
+        )
+        raw.execute("GRANT EXECUTE ON FUNCTION public.exportiq_archive(text) TO exportiq_reader")
         raw.execute("ALTER ROLE exportiq_reader SET default_transaction_read_only TO on")
 
 

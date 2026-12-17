@@ -3,23 +3,25 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend import schemas
 from backend.analyst import Answer, Question, analyze, configured_provider
-from backend.analytics import DEFAULT, overview, profile, risk
+from backend.analytics import DEFAULT, overview, profile, profiles, rankings, risk
 from backend.anomalies import Detection, detect
-from backend.catalog import MARKETS, METRICS, SOURCES, source_for
-from backend.database import Batch, Run, engine, log, series
+from backend.catalog import MARKETS, METRICS, SOURCES, TRADE, WORLD_BANK, source_for
+from backend.coverage import problems
+from backend.database import Active, Batch, Run, engine, log, series
 from backend.forecast import Forecast, forecast
-from backend.reports import report
+from backend.reports import verified_report
 from backend.scenarios import Comparison, Exposure, Impact, Portfolio, diversify, stress
 from backend.security import Guard
+from backend.vintages import archived, batches, differences, select_archive
 
 
 @asynccontextmanager
@@ -33,7 +35,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="ExportIQ",
-    version="2.0.0",
+    version="3.0.0",
     lifespan=lifespan,
     description="Canadian merchandise trade in CAD millions. Scores are illustrative analytical indicators, not validated financial risk ratings.",
 )
@@ -54,13 +56,62 @@ async def database_error(request, exc):
     return JSONResponse({"detail": "Database unavailable"}, 503)
 
 
-def get_db():
+Digest = Annotated[str, Query(pattern="^[0-9a-f]{64}$")]
+
+
+def connection():
     with Session(engine) as session:
+        if engine.dialect.name == "sqlite":
+            session.execute(text("BEGIN"))
+        else:
+            session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         yield session
 
 
-DB = Annotated[Session, Depends(get_db)]
+LiveDB = Annotated[Session, Depends(connection)]
+
+
+def resolved(db: LiveDB, response: Response, vintage: Digest | None = None):
+    if vintage and os.getenv("PUBLIC_DEMO", "false").lower() == "true":
+        raise HTTPException(404, "Unavailable")
+    if vintage:
+        select_archive(db, vintage)
+    else:
+        db.info["vintage"] = db.scalar(select(Active.digest).where(Active.id == 1))
+    response.headers["X-Data-Vintage"] = vintage_id(db)
+    response.headers["X-Method-Version"] = "v3.0"
+    return db
+
+
+DB = Annotated[Session, Depends(resolved)]
 Weight = Annotated[float, Query(ge=0, le=100, allow_inf_nan=False)]
+
+
+def vintage_id(db):
+    return db.info.get("vintage") or "unavailable"
+
+
+@app.get("/api/vintages")
+def vintages(db: LiveDB):
+    """First recorded local activation, not publisher release time."""
+    first = func.min(Run.started)
+    rows = db.execute(
+        select(Run.vintage, first)
+        .where(Run.status == "success", Run.vintage.is_not(None))
+        .group_by(Run.vintage)
+        .order_by(first.desc())
+    )
+    return dict(
+        active=db.scalar(select(Active.digest).where(Active.id == 1)),
+        items=[dict(digest=d, first_run=t) for d, t in rows],
+    )
+
+
+@app.get("/api/revisions")
+def revisions(db: LiveDB, before: Digest, after: Digest):
+    return dict(
+        before=before, after=after, **differences(archived(db, before), archived(db, after))
+    )
 
 
 def validate(code):
@@ -76,7 +127,7 @@ def require(data, code):
 
 
 @app.get("/api/health", response_model=schemas.Health)
-def health(db: DB):
+def health(db: LiveDB):
     """Check connectivity independently of data availability."""
     db.execute(text("SELECT 1"))
     return {"status": "ok", "loaded": db.scalar(select(Batch)) is not None}
@@ -99,6 +150,7 @@ def dashboard(
         raise HTTPException(404, "Trade period unavailable")
     return dict(
         timeline=timeline,
+        vintage=vintage_id(db),
         period=period,
         markets=[profile(c, data.get(c, {}), period) for c in MARKETS],
     )
@@ -136,26 +188,56 @@ def history(
     }
 
 
+Month = Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+
+
+def comparable(db, codes, mode, period=None):
+    data = series(db, codes)
+    for c in codes:
+        require(data, c)
+    try:
+        return profiles(data, codes, mode, period)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/api/compare", response_model=list[schemas.Profile])
-def compare(db: DB, codes: Annotated[str, Query(pattern=r"^[A-Z]{3}(,[A-Z]{3}){1,5}$")]):
+def compare(
+    db: DB,
+    codes: Annotated[str, Query(pattern=r"^[A-Z]{3}(,[A-Z]{3}){1,5}$")],
+    mode: Literal["common", "latest"] = "latest",
+    period: Month = None,
+):
     """Compare two to six distinct markets, e.g. USA,GBR."""
     markets = [validate(c) for c in codes.split(",")]
     if len(set(markets)) != len(markets):
         raise HTTPException(422, "Choose distinct markets")
-    data = series(db, markets)
-    return [profile(c, require(data, c)) for c in markets]
+    return comparable(db, markets, mode, period)
 
 
 @app.get("/api/risk/{code}", response_model=schemas.Risk)
 def breakdown(
     code: str,
     db: DB,
+    mode: Literal["common", "latest"] = "latest",
     growth: Weight = DEFAULT["growth"],
     inflation: Weight = DEFAULT["inflation"],
     volatility: Weight = DEFAULT["volatility"],
 ):
     """Reweight available components. Sensitivity shows change after adding ten weight units to one component."""
-    p = country(code, db)
+    validate(code)
+    markets = comparable(db, list(MARKETS), mode)
+    p = next(m for m in markets if m["code"] == code)
+    warnings = [
+        "Annual macro and daily FX periods differ. Higher scores indicate higher illustrative risk."
+    ]
+    if (
+        len({(m["dates"]["growth"], m["dates"]["inflation"], m["dates"]["fx"]) for m in markets})
+        > 1
+    ):
+        warnings.append("Mixed observation dates across markets. Consider common periods.")
+    if any(m[k] is None for m in markets for k in DEFAULT):
+        warnings.append("Missing inputs redistribute weights. Ranks may not be comparable.")
     weights = dict(growth=growth, inflation=inflation, volatility=volatility)
     if not sum(weights.values()):
         raise HTTPException(422, "At least one weight must be positive")
@@ -168,6 +250,11 @@ def breakdown(
         )
     return dict(
         **result,
+        mode=mode,
+        method="heuristic-v1",
+        vintage=vintage_id(db),
+        warnings=warnings,
+        scenarios=rankings(markets, weights),
         sensitivity=sensitivity,
         baseline=p["risk"],
         dates=p["dates"],
@@ -176,23 +263,75 @@ def breakdown(
 
 
 @app.get("/api/reports/{code}", response_model=schemas.Report)
-def intelligence(code: str, db: DB):
+def intelligence(code: str, db: DB, period: Month = None):
     """Generate a deterministic brief with numbered references to observed data."""
-    return report(country(code, db))
+    data = series(db, [validate(code)])
+    require(data, code)
+    return verified_report(code, data, vintage_id(db), period)
 
 
 @app.get("/api/freshness", response_model=list[schemas.Freshness])
 def freshness(db: DB):
     """Latest observation and original UTC ingestion time for each source."""
-    return [
-        dict(
-            source=b.source,
-            ingested=b.ingested,
-            latest=b.details["latest"],
-            link=SOURCES[b.source],
+    from calendar import monthrange
+    from datetime import date
+
+    from pipelines.sources import VALET
+
+    now = datetime.now(UTC)
+    data = series(db)
+    results = []
+    for b in batches(db):
+        age = (now - datetime.fromisoformat(b.ingested)).days
+        limit, obs_limit = {
+            "Bank of Canada": (7, 10),
+            "Statistics Canada": (45, 100),
+            "World Bank": (365, 730),
+        }[b.source]
+        times = [
+            t
+            for values in data.values()
+            for k, rows in values.items()
+            if source_for(k) == b.source
+            for t in rows
+        ]
+        if not times:
+            continue
+        latest = max(times)
+        if len(latest) == 4:
+            end = date(int(latest), 12, 31)
+        elif len(latest) == 7:
+            y, m = map(int, latest.split("-"))
+            end = date(y, m, monthrange(y, m)[1])
+        else:
+            end = date.fromisoformat(latest)
+        obs_age = (now.date() - end).days
+        links = {}
+        if b.source == "World Bank":
+            links = {
+                indicator: "https://data.worldbank.org/indicator/" + indicator
+                for indicator in WORLD_BANK.values()
+            }
+        elif b.source == "Bank of Canada":
+            links = {f"FX{currency}CAD": VALET for _, currency, _ in MARKETS.values()}
+        else:
+            links = {f"12-10-0011-01 {k}": SOURCES[b.source] for k in TRADE}
+        results.append(
+            dict(
+                source=b.source,
+                ingested=b.ingested,
+                latest=latest,
+                earliest=min(times),
+                link=SOURCES[b.source],
+                age=age,
+                limit=limit,
+                observation_age=obs_age,
+                observation_limit=obs_limit,
+                stale=age > limit or age < 0 or obs_age > obs_limit,
+                links=links,
+            )
         )
-        for b in db.scalars(select(Batch).order_by(Batch.source))
-    ]
+    return results
 
 
 @app.get("/api/quality", response_model=list[schemas.Quality])
@@ -204,7 +343,7 @@ def quality(db: DB):
             **b.details,
             metrics=[m for m in METRICS if source_for(m) == b.source],
         )
-        for b in db.scalars(select(Batch).order_by(Batch.source))
+        for b in batches(db)
     ]
 
 
@@ -218,7 +357,9 @@ def trade_forecast(
     """Experimental Statistics Canada paths and rolling scores in CAD millions."""
     data = require(series(db, [validate(code)]), code)
     try:
-        return forecast(data.get(metric, {}), int(horizon))
+        return forecast(data.get(metric, {}), int(horizon)).model_copy(
+            update=dict(vintage=vintage_id(db), market=code, flow=metric)
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -254,15 +395,13 @@ def portfolio_comparison(portfolio: Portfolio, db: DB):
 
 @app.get("/api/pipeline", response_model=schemas.Pipeline)
 def pipeline(
-    db: DB, limit: Annotated[int, Query(ge=1, le=100)] = 20, offset: Annotated[int, Query(ge=0)] = 0
+    db: LiveDB,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """Recent runs and source collection age. No administrative operations."""
     runs = db.scalars(select(Run).order_by(Run.started.desc()).offset(offset).limit(limit)).all()
-    checks = []
-    for item in freshness(db):
-        age = (datetime.now(UTC) - datetime.fromisoformat(item["ingested"])).days
-        days = {"Bank of Canada": 7, "Statistics Canada": 45, "World Bank": 365}[item["source"]]
-        checks.append(dict(**item, age=age, limit=days, stale=age > days or age < 0))
+    checks = freshness(db)
     return dict(runs=runs, freshness=checks)
 
 
@@ -270,15 +409,28 @@ def pipeline(
 def analyst(question: Question, db: DB, request: Request):
     """Ask about selected markets. Optional private provider can only rank retrieved facts."""
     return analyze(
-        question, series(db), configured_provider(request.headers.get("x-analyst-token"))
+        question,
+        series(db),
+        configured_provider(request.headers.get("x-analyst-token")),
+        vintage_id(db),
     )
 
 
-@app.get("/api/ready", response_model=schemas.Health)
-def readiness(db: DB):
-    """Require a reachable database with all three sources and an active national timeline."""
-    if set(db.scalars(select(Batch.source))) != set(SOURCES) or not series(db, ["ALL"]).get(
-        "ALL", {}
-    ).get("exports"):
-        raise HTTPException(503, "Required data unavailable")
-    return {"status": "ok", "loaded": True}
+@app.get("/api/live")
+def live():
+    return {"status": "ok"}
+
+
+@app.get("/api/ready")
+def readiness(db: LiveDB):
+    """Active data usability. Stale collections are separately reviewable."""
+    issues = problems(series(db))
+    for source in SOURCES.keys() - set(db.scalars(select(Batch.source))):
+        issues.setdefault(source, []).append("missing batch")
+    if issues:
+        raise HTTPException(503, issues)
+    return {
+        "status": "ok",
+        "loaded": True,
+        "stale": [x["source"] for x in freshness(db) if x["stale"]],
+    }

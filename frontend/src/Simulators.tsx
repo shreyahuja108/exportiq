@@ -1,8 +1,9 @@
+import { useWorkspace } from "./workspace";
 import { useState, type ComponentProps } from "react";
 import { Heading, Flag, MarketPicker, State } from "./common";
 import { type Market, type Value, num, pct, date, useData } from "./data";
 
-type Exposure = {
+export type Exposure = {
   code: string;
   revenue: number;
   costs: number;
@@ -20,7 +21,11 @@ type Impact = {
   net_change: number;
 };
 type Weights = Record<string, number>;
-type Portfolio = { current: Weights; proposed: Weights; shocks: Weights };
+export type Portfolio = {
+  current: Weights;
+  proposed: Weights;
+  shocks: Weights;
+};
 type Allocation = {
   risk: Value;
   growth: Value;
@@ -100,7 +105,7 @@ function Impacts({
         Bank of Canada · CAD per foreign unit. Stressed quote = spot ÷ (1 + CAD
         change / 100). Only the unhedged exposed share moves. The same
         percentages apply to both flows. Net change equals revenue change less
-        cost change. No hedge fees or basis risk.
+        cost change. Cash flows stay fixed. The hedge is perfect and costless.
       </p>
     </section>
   );
@@ -114,14 +119,17 @@ export function Stress({ markets, market, explain }: Props) {
     hedge: 25,
     appreciation: 10,
   };
-  const [cases, set] = useState<Exposure[]>([
+  const { stress, saveStress } = useWorkspace();
+  const set = (items: Exposure[]) =>
+    saveStress({ ...stress, [market.code]: items });
+  const cases = stress[market.code] ?? [
     sample,
     {
       ...sample,
       code: market.currency === "EUR" ? "USA" : "DEU",
       appreciation: -10,
     },
-  ]);
+  ];
   const [dirty, edit] = useState(false);
   function change(i: number, key: string, value: string | number) {
     set(cases.map((c, j) => (i === j ? { ...c, [key]: value } : c)));
@@ -244,7 +252,9 @@ function ComparisonTable({
         percentage shares. Higher means more concentrated. The revenue impact
         weights shocks by allocation. Latest available World Bank, Statistics
         Canada and Bank of Canada indicators use the same weights. Missing
-        inputs suppress the weighted metric. Risk is illustrative.
+        inputs suppress the weighted metric. Risk uses illustrative default
+        weights. Lower concentration does not ensure lower losses. This example
+        does not optimize allocations.
       </p>
     </section>
   );
@@ -253,11 +263,12 @@ function allocation(markets: Market[], example: number[]) {
   return Object.fromEntries(markets.map((m, i) => [m.code, example[i] ?? 0]));
 }
 export function Diversification({ markets, explain }: Props) {
-  const [input, set] = useState<Portfolio>({
+  const { allocation: saved, saveAllocation: set } = useWorkspace();
+  const input = saved ?? {
     current: allocation(markets, [80, 20]),
     proposed: allocation(markets, [50, 30, 20]),
     shocks: allocation(markets, [-10]),
-  });
+  };
   const [dirty, edit] = useState(false);
   const sum = (key: "current" | "proposed") =>
     Object.values(input[key]).reduce((a, b) => a + b, 0);

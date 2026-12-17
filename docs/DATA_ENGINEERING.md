@@ -4,7 +4,7 @@
 
 Back up existing data before upgrading. For SQLite stop the old writer and API before copying the database with a SQLite-aware backup tool. For PostgreSQL take a consistent database dump. The default local application upgrades on startup. To run the upgrade explicitly use `.venv/bin/python -m pipelines.ingest --migrate`.
 
-Version 2 is an additive migration in pipelines/runner.py. It keeps observations and batches intact, creates schema_versions, pipeline_runs and vintages, indexes start time and installs database triggers against updates or deletes of archive rows. An existing V1 data set becomes a validated archive with a migration entry before replacement. The ledger is written after success. Repeated migration checks are safe. A schema change beyond V2 needs another explicit migration. No automated downgrade is implemented.
+Version 2 is an additive migration in pipelines/runner.py. It keeps observations and batches intact, creates schema_versions, pipeline_runs and vintages, indexes start time and installs database triggers against updates or deletes of archive rows. An existing V1 data set becomes a validated archive with a migration entry before replacement. The ledger is written after success. Repeated migration checks are safe. For the additive V3 migration see below. No automated downgrade is implemented.
 
 | Operation from repository root | Result |
 |---|---|
@@ -33,3 +33,22 @@ For a private operator-managed scheduler, a sample weekly cron entry follows. Re
 ```
 
 On failure inspect the latest run and source status, confirm upstream availability and units, then retry the command. If the writer was interrupted, a later run marks it as such. A missing log row can mean contention or an unreachable database. Never delete the lock file to force entry. Archive compression is suitable for small volumes. Monitor storage, back up outside the application and plan retention before long-running use. Trigger protections cannot withstand a database administrator changing schema or truncating tables.
+
+## V3 coverage and migration
+
+The additive migration creates active_vintage and a foreign key to vintages. A V1 migration archives existing rows first. A V2 upgrade initializes the pointer from the latest successful run by start time under the single-writer protocol. If a previous administrator changed active rows outside that protocol, reconcile them before relying on this pointer. SQLite connections enable foreign keys and recursive triggers. The PostgreSQL function and grants are described in [security](SECURITY.md). Run the bootstrap job again to grant a preexisting reader the new rights.
+
+[Coverage policy](../backend/coverage.py) treats the following as application thresholds, independent of any institutional publication promise.
+
+- Every partner and national trade direction needs 96 consecutive months, enough for all production horizons. National series need at least 96 common months. An existing month cannot disappear during ordinary activation.
+- Each annual World Bank indicator needs five years. A single missing year between values is tolerated, several consecutive missing years fail. Existing years are protected. Different annual publication endpoints are allowed.
+- Each currency needs at least 61 prices for 60 returns. Gaps over seven calendar days fail. A rolling window must retain its sample count or grow, move forward and lose only dates before its new start. This is a conservative rule, not a holiday calendar. Changes in source policy require manual review.
+- Corrections to existing values and new dates are accepted subject to provider validation. The CLI restore by known digest deliberately permits a return to an earlier window, subject to absolute usability checks. Normal snapshot loading has the same retention protections as refresh. A failed transaction rolls back staged replacements, archive and pointer. A separate run update records bounded market/indicator coverage reasons.
+
+Freshness compares UTC collection age and days since the end of the most recent observation period. Collection review windows for FX, trade and annual data are 7, 45 and 365 days. Observation windows are 10, 100 and 730 days. These are operational review thresholds. A recent maximum can coexist with older individual series. Check individual profile dates. Staleness alone leaves readiness available.
+
+## Historical read and revision example
+
+Save GET /api/vintages → active as D. Record the analytical route, full parameters, D and code version. Request GET /api/reports/USA?period=2026-10&vintage=D after substituting the actual digest. Archive reads decompress, verify the SHA-256 of canonical bytes and validate bundle structure. The archive supplies both observations and batch metadata. Readers never launch a restore. Report claims include source IDs, numeric inputs and method version. Save the matching code for long-term reconstruction because vintage selection does not roll software back.
+
+GET /api/revisions?before=D&after=E compares exact stored numbers keyed by market, metric and period. Report counts include additions, removals, changed values and unchanged keys. Separate source metadata differences include timestamps, counts and request provenance. A new digest alone proves no economic revision. [The two-engine test](../tests/test_replay.py) adds one synthetic CAD million to a US export observation, checks one revision and reconstructs the earlier report under concurrent reads. The bundled data contain no collected release sequence from which to infer what was published at a historical date.

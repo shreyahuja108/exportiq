@@ -12,7 +12,15 @@ import {
   Cell,
 } from "recharts";
 import { Table2, X } from "lucide-react";
-import { date, num, money, tones, type Market, type Trade } from "./data";
+import {
+  calendar,
+  date,
+  num,
+  money,
+  tones,
+  type Market,
+  type Trade,
+} from "./data";
 
 type Row = { period: string; [key: string]: number | string | null };
 type Line = { key: string; label: string; color: string };
@@ -31,9 +39,16 @@ export function Trend({
   const id = useId();
   const [table, show] = useState(false);
   if (!rows.length) return <p className="empty">No history available.</p>;
+  const gaps = calendar(rows);
+  const gapCount = gaps.length - rows.length;
   const monthly = rows[0].period.length === 7;
   return (
     <>
+      {gapCount > 0 && (
+        <p className="coverage-warning">
+          {gapCount} missing periods · gaps shown without interpolation
+        </p>
+      )}
       <div className="legend">
         {lines.map((l) => (
           <span key={l.key}>
@@ -62,12 +77,14 @@ export function Trend({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {gaps.map((row) => (
                 <tr key={row.period}>
                   <td>{date(row.period)}</td>
                   {lines.map((l) => (
                     <td key={l.key}>
-                      {row[l.key] == null ? "—" : format(Number(row[l.key]))}
+                      {"gap" in row || row[l.key] == null
+                        ? "—"
+                        : format(Number(row[l.key]))}
                     </td>
                   ))}
                 </tr>
@@ -79,7 +96,7 @@ export function Trend({
         <div className="plot">
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <AreaChart
-              data={rows}
+              data={gaps}
               margin={{ top: 10, right: 12, bottom: 0, left: -7 }}
               accessibilityLayer
             >

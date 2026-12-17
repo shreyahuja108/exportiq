@@ -68,3 +68,37 @@ An export-finance analyst could use the tool to identify questions for further i
 This was an AI-assisted implementation. Codex read the supplied specification, generated substantial application code and documentation, queried public sources, executed local checks and corrected defects. The human project owner supplied the requirements and remains responsible for review and understanding. Describe that division accurately. Claim personal implementation or manual verification only for work you actually performed.
 
 Before an interview, trace a request through the code, calculate a synthetic score by hand, reproduce a failing validation case and make a small change yourself. Explain the consequences of that change across the schema, UI and tests.
+
+## V3 walkthrough and follow-up questions
+
+Demonstrate an investigation in Japan. Select an archive and an older trade month, inspect two flows, choose common periods in Market comparison, then raise the FX weight in Risk analysis. Open a brief and point out the reference month and vintage. Explain why the brief still contains observed evidence. Compare the archived and active releases on Pipeline monitor. A single collected vintage can only show an unchanged self-comparison. Use the [synthetic replay test](../tests/test_replay.py) to show an actual numerical difference.
+
+42. **What bug survived schema validation?** One observation for each required trade series could pass the bundle contract. The 26-row regression in tests/test_coverage.py now exercises rollback and compares every previously active value. backend/coverage.py checks usable histories as well as keys.
+
+43. **Why do the three health probes differ?** A responding process can have a failed database connection. A reachable database can have disjoint calendars. backend/main.py exposes these conditions separately and reports stale sources even when analysis remains possible.
+
+44. **How can a reader use old data safely?** The dependency resolves one digest into a request-local mapping. PostgreSQL grants execution of a fixed, schema-qualified lookup for successful vintages. The archive table has no direct reader grant. This limits database privileges while allowing historical public evidence to be read.
+
+45. **What if ingestion commits halfway through a request?** PostgreSQL uses a repeatable-read transaction and SQLite begins a read transaction explicitly. A vintage holds both the data and batch metadata. The browser checks dependent response digests against the overview. Separate live requests can still straddle a refresh, so pin the archive for repeat work.
+
+46. **Why can two digests describe identical numbers?** Canonical serialization includes collection metadata. backend/vintages.py compares observation keys and values separately. A timestamp update can change the digest with zero revised observations.
+
+47. **Why is a citation insufficient?** A correct reference could accompany the wrong number or a reversed comparison. backend/claims.py rebuilds the typed value from the requested observations. backend/schemas.py validates claim inputs and canonical prose. This protects the bounded templates and still depends on correct source data and formulas.
+
+48. **What does the language model control?** Only the ordering of known IDs. A timeout or non-permutation returns the deterministic order. tests/test_semantics.py checks abstention and fallback. No live model or predictive language accuracy was evaluated.
+
+49. **What does an origin ledger buy you?** It exposes training boundaries, scale denominators, selection, target and errors for each model and lead. tests/test_origins.py computes the historical table again using independent arithmetic. A reader can distinguish a mean of task RMSEs from pooled RMSE.
+
+50. **How do you avoid calibration leakage?** In scripts/origins.py the last selection target precedes the first calibration target, which in turn belongs to a block ending before evaluation. Splitting by origin alone would allow long paths to overlap. Each seasonal denominator uses the training prefix only.
+
+51. **Did model selection win?** [Both retrospective blocks](MODEL_EVALUATION.md) favored fixed smoothing on mean dollar MAE. Changing production after examining the holdouts would spend that evidence twice. The frozen prospective protocol is the next comparison.
+
+52. **When is a narrower band suspect?** Check its lead-specific coverage and actual origin count. A narrow band missing many observations may be misleading. The production annual horizon has one complete test origin. Dependent overlapping paths undermine independent-trial calculations.
+
+53. **What did the anomaly benchmark change?** The first fixture missed a year-ago comparator for a spike. An eligibility assertion caught it. The corrected fixture keeps missing dates outside the required event comparisons. Isolation Forest added quiet alerts without additional detected events in this experiment, so it remains exploratory.
+
+54. **Can the risk rank inform underwriting?** It can prompt questions about currency exposure or inflation. The formula has no borrower, default, policy or recovery labels. An FX hedge can reduce modeled cash-flow sensitivity without reducing buyer nonpayment risk.
+
+55. **Why can changing comparison membership affect scores?** The common-date intersection can move the shared year or FX sample. A missing input in latest mode also redistributes weights. Inspect dates, contributions, ties and ranges before attributing a change to the economy.
+
+56. **What did automation actually verify?** Read [the handover](../HANDOVER_V3.md) for command results, browser scope and unexecuted infrastructure checks. Codex assisted implementation, testing and documentation. A local script run cannot establish that a hosted workflow ran.

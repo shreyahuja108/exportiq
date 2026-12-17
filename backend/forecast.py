@@ -32,6 +32,9 @@ class Prediction(Observation):
 
 
 class Forecast(BaseModel):
+    vintage: str | None = None
+    market: str | None = None
+    flow: str | None = None
     model: str
     horizon: int
     as_of: str
@@ -42,6 +45,8 @@ class Forecast(BaseModel):
     history: list[Observation]
     predictions: list[Prediction]
     scores: list[Evaluation]
+    nominal_target: int = 90
+    method: str = "v2-expanding"
     disclaimer: str
 
 
@@ -151,5 +156,5 @@ def evaluate(items, h):
             Evaluation(model=name, validation=validation[i], test=test[i])
             for i, name in enumerate(MODELS)
         ],
-        disclaimer="Experimental forecasts only. No financial advice or validated commercial predictions.",
+        disclaimer="Experimental historical error bands. Selection reuses calibration data. Future coverage is not guaranteed. No financial advice or validated commercial predictions.",
     )

@@ -4,6 +4,8 @@ import re
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
+from backend.claims import Claim, Target, derive
+
 Number = FiniteFloat | None
 
 
@@ -51,6 +53,7 @@ class MonthlyTrade(BaseModel):
 
 
 class Overview(BaseModel):
+    vintage: str | None = None
     period: str | None = None
     timeline: list[MonthlyTrade]
     markets: list[Profile]
@@ -62,6 +65,8 @@ class Observation(BaseModel):
 
 
 class Component(BaseModel):
+    original_weight: float
+    formula: str
     key: str
     raw: Number
     score: Number
@@ -69,7 +74,29 @@ class Component(BaseModel):
     contribution: Number
 
 
+class ScenarioRank(BaseModel):
+    code: str
+    score: Number
+    dominant: list[str]
+    rank: int | None
+    tie: bool
+    rank_range: list[int] | None
+    rank_change: int | None
+    score_change: Number
+
+
+class Ranking(BaseModel):
+    name: str
+    weights: dict[str, float]
+    rows: list[ScenarioRank]
+
+
 class Risk(BaseModel):
+    mode: str
+    method: str
+    vintage: str
+    scenarios: list[Ranking]
+    warnings: list[str]
     score: Number
     baseline: Number
     parts: list[Component]
@@ -85,6 +112,10 @@ class Evidence(Observation):
 
 
 class Report(BaseModel):
+    claims: list[Claim] = []
+    vintage: str | None = None
+    method: str | None = None
+    parameters: dict = {}
     name: str
     sections: dict[str, str]
     evidence: list[Evidence]
@@ -99,10 +130,53 @@ class Report(BaseModel):
         }
         if cited != set(range(1, len(self.evidence) + 1)):
             raise ValueError("Citations must match the evidence list")
+        from backend.catalog import MARKETS
+        from backend.reports import canonical
+
+        expected = canonical(self.name, self.evidence)
+        if expected["sections"] != self.sections or expected["evidence"] != [
+            e.model_dump() for e in self.evidence
+        ]:
+            raise ValueError("Unsupported report text or evidence")
+        if self.method or self.claims:
+            if len(self.claims) != len(self.evidence):
+                raise ValueError("Unbound evidence")
+            for c, e in zip(self.claims, self.evidence, strict=True):
+                key = {
+                    "Canadian exports": "exports",
+                    "Export growth": "yoy",
+                    "GDP growth": "growth",
+                    "Inflation": "inflation",
+                    "Annualized FX volatility": "volatility",
+                }[e.label]
+                target = Target(c.market, key, self.vintage, e.period)
+                if (
+                    self.method != "brief-v3"
+                    or not self.vintage
+                    or (
+                        key in ("exports", "yoy")
+                        and e.period != self.parameters.get("trade_period")
+                    )
+                    or c != derive(target, {c.market: {c.indicator: c.inputs}})
+                    or c.vintage != self.vintage
+                    or c.value != e.value
+                    or c.period != e.period
+                    or c.source != e.source
+                    or c.market != self.parameters.get("market")
+                    or MARKETS.get(c.market, [None])[0] != self.name
+                ):
+                    raise ValueError("Claim mismatch")
         return self
 
 
 class Freshness(BaseModel):
+    age: int
+    observation_age: int
+    stale: bool
+    limit: int
+    observation_limit: int
+    earliest: str
+    links: dict[str, str]
     source: str
     latest: str
     ingested: str

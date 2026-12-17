@@ -1,3 +1,10 @@
+import {
+  ExpectedVintage,
+  Settings,
+  VintageContext,
+  useSettings,
+} from "./workspace";
+import { Picker } from "./common";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -118,7 +125,26 @@ function SearchBox({ markets }: { markets: Market[] }) {
     </div>
   );
 }
-function App() {
+function Root() {
+  const [vintage, select] = useState("");
+  return (
+    <VintageContext.Provider value={vintage}>
+      <App key={vintage} vintage={vintage} select={select} />
+    </VintageContext.Provider>
+  );
+}
+function App({
+  vintage,
+  select,
+}: {
+  vintage: string;
+  select: (value: string) => void;
+}) {
+  const versions = useData<{
+    active: string;
+    items: { digest: string; first_run: string }[];
+  }>("vintages");
+  const settings = useSettings();
   const [hash, go] = useState(location.hash);
   const [mobile, toggle] = useState(false);
   const [collapsed, collapse] = useState(false);
@@ -127,22 +153,26 @@ function App() {
     saveScenario(input);
     location.hash = "analyst/" + ("code" in input ? input.code : current.code);
   }
-  const [period, setPeriod] = useState("");
+  const { period, setPeriod } = settings;
   const [route, code] = hash.slice(1).split("/");
   const page = nav.find((n) => n[0] === route)?.[0] ?? "overview";
   const overview = useData<Summary>(
-    "overview" + (period && page === "overview" ? "?period=" + period : ""),
+    "overview" + (period ? "?period=" + period : ""),
   );
   const sources = useData<Source[]>("freshness");
   const markets = overview.data?.markets ?? [];
   const current = markets.find((m) => m.code === code) ?? markets[0];
+  const stale = sources.data?.filter((s) => s.stale) ?? [];
   const updated = sources.data
     ?.map((s) => s.ingested)
     .sort()
-    .at(-1);
+    .at(0);
   useEffect(() => {
     function navigate() {
-      go(location.hash);
+      const next = location.hash;
+      go((prev) =>
+        next.includes("/") ? next : next + "/" + (prev.split("/")[1] ?? "USA"),
+      );
       toggle(false);
       window.scrollTo(0, 0);
     }
@@ -157,152 +187,203 @@ function App() {
     },
   };
   return (
-    <div
-      className={
-        "shell " + (mobile ? "open " : "") + (collapsed ? "compact" : "")
-      }
-    >
-      {mobile && (
-        <button
-          className="backdrop"
-          aria-label="Dismiss menu"
-          onClick={() => toggle(false)}
-        />
-      )}
-      <aside>
-        <a href="#overview" className="brand" onClick={() => toggle(false)}>
-          <img src="/mark.svg" alt="" />
-          <span>
-            Export<b>IQ</b>
-          </span>
-        </a>
-        <button
-          className="mobile close"
-          onClick={() => toggle(false)}
-          aria-label="Close navigation"
+    <ExpectedVintage.Provider value={overview.data?.vintage ?? ""}>
+      <Settings.Provider value={settings}>
+        <div
+          className={
+            "shell " + (mobile ? "open " : "") + (collapsed ? "compact" : "")
+          }
         >
-          <X />
-        </button>
-        <nav>
-          {nav.map(([id, label, Icon], i) => (
-            <div key={id}>
-              {[0, 4, 8].includes(i) && (
-                <h3>
-                  {i === 0 ? "Workspace" : i === 4 ? "Analytics" : "Resources"}
-                </h3>
-              )}
+          {mobile && (
+            <button
+              className="backdrop"
+              aria-label="Dismiss menu"
+              onClick={() => toggle(false)}
+            />
+          )}
+          <aside>
+            <a href="#overview" className="brand" onClick={() => toggle(false)}>
+              <img src="/mark.svg" alt="" />
+              <span>
+                Export<b>IQ</b>
+              </span>
+            </a>
+            <button
+              className="mobile close"
+              onClick={() => toggle(false)}
+              aria-label="Close navigation"
+            >
+              <X />
+            </button>
+            <nav>
+              {nav.map(([id, label, Icon], i) => (
+                <div key={id}>
+                  {[0, 4, 8].includes(i) && (
+                    <h3>
+                      {i === 0
+                        ? "Workspace"
+                        : i === 4
+                          ? "Analytics"
+                          : "Resources"}
+                    </h3>
+                  )}
+                  <a
+                    href={"#" + id + (current ? "/" + current.code : "")}
+                    onClick={() => toggle(false)}
+                    title={label}
+                    aria-current={page === id ? "page" : undefined}
+                  >
+                    <Icon size={19} />
+                    <span>{label}</span>
+                  </a>
+                </div>
+              ))}
+            </nav>
+            <div className="side-bottom">
+              <a href="#sources" className="source-box">
+                <div className="flex items-center gap-2">
+                  <span className="dot" />
+                  Data coverage
+                  <ChevronRight className="ml-auto" size={14} />
+                </div>
+                <p>
+                  {markets.length} markets · {sources.data?.length ?? 0} sources
+                </p>
+              </a>
               <a
-                href={
-                  "#" +
-                  id +
-                  ([
-                    "explorer",
-                    "risk",
-                    "reports",
-                    "forecast",
-                    "anomalies",
-                    "analyst",
-                    "stress",
-                  ].includes(id) && current
-                    ? "/" + current.code
-                    : "")
-                }
-                onClick={() => toggle(false)}
-                title={label}
-                aria-current={page === id ? "page" : undefined}
+                href="#sources/method"
+                className="guide"
+                title="Methodology guide"
               >
-                <Icon size={19} />
-                <span>{label}</span>
+                <BookOpen size={17} />
+                <span>Methodology guide</span>
               </a>
             </div>
-          ))}
-        </nav>
-        <div className="side-bottom">
-          <a href="#sources" className="source-box">
-            <div className="flex items-center gap-2">
-              <span className="dot" />
-              Data coverage
-              <ChevronRight className="ml-auto" size={14} />
-            </div>
-            <p>
-              {markets.length} markets · {sources.data?.length ?? 0} sources
-            </p>
-          </a>
-          <a href="#sources/method" className="guide" title="Methodology guide">
-            <BookOpen size={17} />
-            <span>Methodology guide</span>
-          </a>
+          </aside>
+          <div className="workspace">
+            <header>
+              <button
+                aria-label="Open navigation"
+                className="mobile icon"
+                onClick={() => toggle(true)}
+              >
+                <Menu size={21} />
+              </button>
+              <button
+                className="desktop icon"
+                aria-label="Toggle sidebar"
+                onClick={() => collapse(!collapsed)}
+              >
+                <PanelLeft size={19} />
+              </button>
+              <span className="divider" />
+              <SearchBox markets={markets} />
+              <a className="updated" href="#sources">
+                <CalendarCheck size={16} />
+                {stale.length
+                  ? "Review " + stale.length + " sources"
+                  : updated
+                    ? "Oldest collection " + date(updated)
+                    : "Check data sources"}
+              </a>
+              <span className="divider" />
+              <span className="currency">
+                <Flag code="ca" />
+                CAD
+              </span>
+            </header>
+            <main>
+              <div className="context-row">
+                <Picker
+                  label="Data vintage"
+                  value={vintage}
+                  onChange={select}
+                  options={[
+                    [
+                      "",
+                      "Active · " +
+                        ((
+                          overview.data?.vintage ?? versions.data?.active
+                        )?.slice(0, 10) ?? "current"),
+                    ],
+                    ...(versions.data?.items ?? []).map((v) => [
+                      v.digest,
+                      "Archive · " +
+                        v.first_run.slice(0, 10) +
+                        " · " +
+                        v.digest.slice(0, 10),
+                    ]),
+                  ]}
+                />
+                {versions.error && (
+                  <span role="alert">Vintage list unavailable</span>
+                )}
+                {vintage && (
+                  <span>Collected archive · release dates unknown</span>
+                )}
+                {period && (
+                  <button className="link" onClick={() => setPeriod("")}>
+                    Trade {period} · Clear
+                  </button>
+                )}
+                {[
+                  "forecast",
+                  "anomalies",
+                  "analyst",
+                  "stress",
+                  "diversify",
+                ].includes(page) && (
+                  <span>Uses latest series in this vintage</span>
+                )}
+                {page === "pipeline" && <span>Live pipeline status only</span>}
+                {stale.length > 0 && (
+                  <a className="link" href="#sources">
+                    Review dates · {stale.map((s) => s.source).join(", ")}
+                  </a>
+                )}
+              </div>
+              {page === "sources" ? (
+                <Sources sources={sources} method={code === "method"} />
+              ) : page === "pipeline" ? (
+                <Pipeline />
+              ) : !overview.data ? (
+                <State {...overview} />
+              ) : !markets.length ? (
+                <State
+                  error="No data loaded. Run the pipeline and retry."
+                  retry={overview.retry}
+                />
+              ) : page === "overview" ? (
+                <Overview data={overview.data} setPeriod={setPeriod} />
+              ) : page === "explorer" ? (
+                <Explorer {...props} />
+              ) : page === "compare" ? (
+                <Compare markets={markets} current={current.code} />
+              ) : page === "risk" ? (
+                <Risks {...props} />
+              ) : page === "forecast" ? (
+                <Forecasts {...props} />
+              ) : page === "anomalies" ? (
+                <Anomalies {...props} />
+              ) : page === "stress" ? (
+                <Stress {...props} explain={explain} />
+              ) : page === "diversify" ? (
+                <Diversification {...props} explain={explain} />
+              ) : page === "analyst" ? (
+                <Analyst
+                  key={current.code}
+                  {...props}
+                  scenario={scenario}
+                  clear={() => saveScenario(undefined)}
+                />
+              ) : (
+                <Reports {...props} />
+              )}
+            </main>
+          </div>
         </div>
-      </aside>
-      <div className="workspace">
-        <header>
-          <button
-            aria-label="Open navigation"
-            className="mobile icon"
-            onClick={() => toggle(true)}
-          >
-            <Menu size={21} />
-          </button>
-          <button
-            className="desktop icon"
-            aria-label="Toggle sidebar"
-            onClick={() => collapse(!collapsed)}
-          >
-            <PanelLeft size={19} />
-          </button>
-          <span className="divider" />
-          <SearchBox markets={markets} />
-          <a className="updated" href="#sources">
-            <CalendarCheck size={16} />
-            {updated ? "Updated " + date(updated) : "Check data sources"}
-          </a>
-          <span className="divider" />
-          <span className="currency">
-            <Flag code="ca" />
-            CAD
-          </span>
-        </header>
-        <main>
-          {page === "sources" ? (
-            <Sources sources={sources} method={code === "method"} />
-          ) : page === "pipeline" ? (
-            <Pipeline />
-          ) : !overview.data ? (
-            <State {...overview} />
-          ) : !markets.length ? (
-            <State
-              error="No data loaded. Run the pipeline and retry."
-              retry={overview.retry}
-            />
-          ) : page === "overview" ? (
-            <Overview data={overview.data} setPeriod={setPeriod} />
-          ) : page === "explorer" ? (
-            <Explorer {...props} />
-          ) : page === "compare" ? (
-            <Compare markets={markets} />
-          ) : page === "risk" ? (
-            <Risks {...props} />
-          ) : page === "forecast" ? (
-            <Forecasts {...props} />
-          ) : page === "anomalies" ? (
-            <Anomalies {...props} />
-          ) : page === "stress" ? (
-            <Stress {...props} explain={explain} />
-          ) : page === "diversify" ? (
-            <Diversification {...props} explain={explain} />
-          ) : page === "analyst" ? (
-            <Analyst
-              key={current.code}
-              {...props}
-              scenario={scenario}
-              clear={() => saveScenario(undefined)}
-            />
-          ) : (
-            <Reports {...props} />
-          )}
-        </main>
-      </div>
-    </div>
+      </Settings.Provider>
+    </ExpectedVintage.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<Root />);

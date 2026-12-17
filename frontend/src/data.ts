@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { ExpectedVintage, VintageContext } from "./workspace";
+import { useContext, useState, useEffect } from "react";
 
 export type Value = number | null;
 export type Market = {
@@ -27,8 +28,18 @@ export type Trade = {
   balance: number;
   hhi: Value;
 };
-export type Summary = { markets: Market[]; timeline: Trade[]; period?: string };
+export type Summary = {
+  vintage: string;
+  markets: Market[];
+  timeline: Trade[];
+  period?: string;
+};
 export type Source = {
+  age: number;
+  observation_age: number;
+  earliest: string;
+  stale: boolean;
+  links: Record<string, string>;
   source: string;
   link: string;
   latest: string;
@@ -45,9 +56,27 @@ export type Quality = {
 export type Point = { period: string; value: number };
 export type Factor = "inflation" | "growth" | "volatility";
 export type Risk = {
+  method: string;
+  warnings: string[];
+  scenarios: {
+    name: string;
+    weights: Record<string, number>;
+    rows: {
+      code: string;
+      rank: number | null;
+      tie: boolean;
+      rank_change: Value;
+      score_change: Value;
+      score: Value;
+      dominant: Factor[];
+      rank_range: number[] | null;
+    }[];
+  }[];
   score: Value;
   parts: {
     key: Factor;
+    formula: string;
+    original_weight: number;
     score: Value;
     raw: Value;
     weight: number;
@@ -59,6 +88,15 @@ export type Risk = {
   dates: Market["dates"];
 };
 export type Report = {
+  method: string;
+  vintage: string;
+  parameters: { trade_period: string };
+  claims: {
+    method: string;
+    reference: string | null;
+    evidence: string[];
+    indicator: string;
+  }[];
   name: string;
   sections: Record<string, string>;
   evidence: {
@@ -75,8 +113,16 @@ export function useData<T>(path: string, payload?: unknown) {
     url: "",
   });
   const [tries, retry] = useState(0);
+  const vintage = useContext(VintageContext);
+  const expected = useContext(ExpectedVintage);
+  if (
+    vintage &&
+    !["pipeline", "vintages"].includes(path) &&
+    !path.startsWith("revisions?")
+  )
+    path += (path.includes("?") ? "&" : "?") + "vintage=" + vintage;
   const body = JSON.stringify(payload);
-  const url = path + "|" + body;
+  const url = path + "|" + body + "|" + expected;
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort("timeout"), 15000);
@@ -92,6 +138,10 @@ export function useData<T>(path: string, payload?: unknown) {
     })
       .then(async (r) => {
         if (!r.ok) {
+          if (vintage && [404, 503].includes(r.status))
+            throw Error(
+              "Archive or period unavailable. Check the vintage and its integrity.",
+            );
           if (r.status === 422) {
             const { detail } = await r.json();
             throw Error(
@@ -108,6 +158,11 @@ export function useData<T>(path: string, payload?: unknown) {
               : "Could not load this view. Check the API connection.",
           );
         }
+        const digest = r.headers.get("X-Data-Vintage");
+        if (expected && digest && expected !== digest)
+          throw Error(
+            "Active data changed. Reload to use one vintage across views.",
+          );
         return r.json();
       })
       .then((data) => {
@@ -120,7 +175,7 @@ export function useData<T>(path: string, payload?: unknown) {
       })
       .finally(() => clearTimeout(timeout));
     return () => controller.abort();
-  }, [url, path, body, tries]);
+  }, [url, path, body, tries, vintage, expected]);
   return {
     ...(state.url === url ? state : {}),
     retry: () => {
@@ -180,7 +235,7 @@ export const names = {
   opportunity: "Opportunity",
   yoy: "Export growth",
 };
-export function download(markets: Market[]) {
+export function download(markets: Market[], vintage: string) {
   const csv = [
     [
       "Market",
@@ -196,6 +251,10 @@ export function download(markets: Market[]) {
       "FX date",
       "Illustrative risk /100",
       "Opportunity /100",
+      "Import month",
+      "Vintage SHA256",
+      "Risk method",
+      "Weights growth/prices/FX",
     ],
     ...markets.map((m) => [
       m.name,
@@ -211,6 +270,10 @@ export function download(markets: Market[]) {
       m.dates.fx,
       m.risk,
       m.opportunity,
+      m.dates.imports,
+      vintage,
+      "heuristic-v1",
+      "30/35/35",
     ]),
   ];
   const link = document.createElement("a");
@@ -222,4 +285,31 @@ export function download(markets: Market[]) {
   link.download = "exportiq-markets-" + markets[0].dates.trade + ".csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// Insert only calendar holes. Daily FX has no weekend/holiday calendar contract.
+export function calendar<T extends { period: string }>(
+  rows: T[],
+): (T | { period: string; gap: true })[] {
+  const result: (T | { period: string; gap: true })[] = [];
+  for (const [i, row] of rows.entries()) {
+    const prior = rows[i - 1]?.period;
+    if (prior && prior.length <= 7) {
+      const monthly = prior.length === 7;
+      const ordinal = (s: string) =>
+        monthly
+          ? Number(s.slice(0, 4)) * 12 + Number(s.slice(5)) - 1
+          : Number(s);
+      for (let k = ordinal(prior) + 1; k < ordinal(row.period); k++) {
+        result.push({
+          period: monthly
+            ? Math.floor(k / 12) + "-" + String(1 + (k % 12)).padStart(2, "0")
+            : String(k),
+          gap: true,
+        });
+      }
+    }
+    result.push(row);
+  }
+  return result;
 }

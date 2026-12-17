@@ -1,10 +1,23 @@
 import json
 import logging
 import os
+import sqlite3
 from datetime import UTC, datetime
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, URL, Float, ForeignKey, String, create_engine, delete, insert, select
+from sqlalchemy import (
+    JSON,
+    URL,
+    Float,
+    ForeignKey,
+    String,
+    create_engine,
+    delete,
+    event,
+    insert,
+    select,
+)
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from backend.catalog import ROOT
@@ -24,6 +37,13 @@ def configured_url():
             database="exportiq",
         )
     return f"sqlite:///{ROOT}/data/exportiq.db"
+
+
+@event.listens_for(Engine, "connect")
+def sqlite_integrity(connection, _):
+    if isinstance(connection, sqlite3.Connection):
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA recursive_triggers=ON")
 
 
 engine = create_engine(configured_url(), pool_pre_ping=True, hide_parameters=True)
@@ -63,6 +83,12 @@ class Vintage(Base):
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     payload: Mapped[bytes]
     created: Mapped[str]
+
+
+class Active(Base):
+    __tablename__ = "active_vintage"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    digest: Mapped[str] = mapped_column(ForeignKey("vintages.digest"))
 
 
 class Run(Base):
@@ -111,6 +137,8 @@ def replace(session, bundles):
 
 
 def series(session, markets=None):
+    if "archive" in session.info:
+        return {k: v for k, v in session.info["archive"].items() if not markets or k in markets}
     query = select(Observation.market, Observation.metric, Observation.period, Observation.value)
     if markets:
         query = query.where(Observation.market.in_(markets))

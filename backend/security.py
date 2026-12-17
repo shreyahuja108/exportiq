@@ -64,7 +64,7 @@ class Guard:
         if os.getenv("PUBLIC_DEMO", "false").lower() == "true" and (
             scope["method"] != "GET"
             or not path.startswith("/api/")
-            or path.rstrip("/") == "/api/pipeline"
+            or path.rstrip("/") in {"/api/pipeline", "/api/vintages", "/api/revisions"}
         ):
             return await reject(404, "Unavailable")
         if not self.admit((scope.get("client") or ("local",))[0], start):

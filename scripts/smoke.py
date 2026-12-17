@@ -13,7 +13,11 @@ def check(origin):
             response.raise_for_status()
             return response.json()
 
+        assert fetch("live")["status"] == "ok"
         assert fetch("health")["loaded"]
+        digest = fetch("vintages")["active"]
+        assert not fetch(f"revisions?before={digest}&after={digest}")["changes"]
+        assert fetch(f"reports/JPN?vintage={digest}")["vintage"] == digest
         catalog = fetch("countries")
         dashboard = fetch("overview")
         assert dashboard["timeline"] and len(dashboard["markets"]) == catalog["total"]
@@ -50,7 +54,7 @@ def check(origin):
             == -5000
         )
         assert post("analyst", dict(codes=[code], question="What is GDP growth?"))["evidence"]
-        print("All 17 endpoints returned expected evidence.")
+        print("All 20 endpoints returned expected evidence.")
 
 
 if __name__ == "__main__":

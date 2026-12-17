@@ -1,3 +1,4 @@
+import { useWorkspace } from "./workspace";
 import { useState, type ComponentProps } from "react";
 import {
   Area,
@@ -11,7 +12,16 @@ import {
   Scatter,
 } from "recharts";
 import { Heading, MarketPicker, Picker, State } from "./common";
-import { date, money, num, pct, useData, type Point, type Value } from "./data";
+import {
+  calendar,
+  date,
+  money,
+  num,
+  pct,
+  useData,
+  type Point,
+  type Value,
+} from "./data";
 
 type Props = ComponentProps<typeof MarketPicker>;
 type Score = { mae: number; rmse: number; mape: Value };
@@ -215,8 +225,7 @@ function Flow({
   );
 }
 export function Forecasts(props: Props) {
-  const [metric, flow] = useState("exports");
-  const [horizon, set] = useState("6");
+  const { metric, flow, horizon, setHorizon: set } = useWorkspace();
   const result = useData<Forecast>(
     "forecast/" +
       props.market.code +
@@ -263,7 +272,7 @@ export function Forecasts(props: Props) {
                 <strong>{money(end.value)}</strong>
               </div>
               <div>
-                <p>Prediction interval · 90% target</p>
+                <p>Historical error band · 90% target</p>
                 <b>
                   {money(end.lower)} – {money(end.upper)}
                 </b>
@@ -273,6 +282,12 @@ export function Forecasts(props: Props) {
                 <b>{f.model}</b>
               </div>
             </div>
+            <p role="note" className="coverage-warning">
+              Experimental · {horizon} months · 90% target vs{" "}
+              {pct(f.test_coverage)} historical coverage across {f.test_origins}{" "}
+              test {f.test_origins === 1 ? "origin" : "origins"}. Selection
+              reuses calibration data. No future coverage guarantee.
+            </p>
             <TradeChart
               predict
               rows={[
@@ -356,7 +371,7 @@ export function Forecasts(props: Props) {
   );
 }
 export function Anomalies(props: Props) {
-  const [metric, flow] = useState("exports");
+  const { metric, flow } = useWorkspace();
   const [threshold, set] = useState("3.5"),
     [cutoff, choose] = useState("0.65");
   const result = useData<Detection>(
@@ -412,16 +427,34 @@ export function Anomalies(props: Props) {
         ) : (
           <>
             <TradeChart
-              rows={d.history.map((p) => ({
-                period: p.period,
-                actual: p.value,
-                flag: p.reasons.length ? p.value : undefined,
-              }))}
+              rows={calendar(d.history).map((p) =>
+                "gap" in p
+                  ? { period: p.period }
+                  : {
+                      period: p.period,
+                      actual: p.value,
+                      flag: p.reasons.length ? p.value : undefined,
+                    },
+              )}
             />
             <p className="footnote mt-4">
               Statistics Canada · CAD · {d.flagged} flags across {d.evaluated}{" "}
               evaluated months · {d.gaps} missing months. The first observations
-              establish the rolling reference.
+              establish the rolling reference. MAD flagged{" "}
+              {
+                d.history.filter((p) =>
+                  p.reasons.some((s) => s.includes("MAD")),
+                ).length
+              }{" "}
+              months. Exploratory Isolation Forest flagged{" "}
+              {
+                d.history.filter((p) =>
+                  p.reasons.some((s) => s.includes("isolation")),
+                ).length
+              }
+              , including{" "}
+              {d.history.filter((p) => p.reasons.length === 2).length} also
+              flagged by MAD.
             </p>
           </>
         )}

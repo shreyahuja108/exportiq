@@ -1,18 +1,16 @@
 """Closed evidence vocabulary. A provider can order facts but cannot author claims."""
 
 import os
-import re
 import secrets
 from typing import Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.analytics import change, latest, previous, profile
-from backend.anomalies import detect
 from backend.catalog import MARKETS
-from backend.forecast import forecast
-from backend.scenarios import Exposure, Portfolio, diversify, stress
+from backend.claims import Claim, Target, checked
+from backend.intent import resolve
+from backend.scenarios import Exposure, Portfolio
 
 
 class Question(BaseModel):
@@ -29,6 +27,7 @@ class Question(BaseModel):
 
 
 class Fact(BaseModel):
+    claim: Claim
     id: str
     market: str
     text: str
@@ -99,152 +98,84 @@ def configured_provider(token):
 
 
 FIELDS = {
-    "yoy": ("Export growth YoY", "%", "trade", "Statistics Canada"),
-    "exports": ("Exports", " CAD M", "trade", "Statistics Canada"),
-    "imports": ("Imports", " CAD M", "import_month", "Statistics Canada"),
-    "import_yoy": ("Import growth YoY", "%", "import_month", "Statistics Canada"),
-    "growth": ("Real GDP growth", "%", "growth", "World Bank"),
-    "inflation": ("Inflation", "%", "inflation", "World Bank"),
-    "gdp": ("Nominal GDP", " USD", "gdp", "World Bank"),
-    "population": ("Population", " people", "population", "World Bank"),
-    "volatility": ("Annualized FX volatility", "%", "fx", "Bank of Canada"),
-    "fx": ("Currency quote", " CAD per foreign unit", "fx", "Bank of Canada"),
+    "yoy": "Export growth YoY",
+    "exports": "Exports",
+    "imports": "Imports",
+    "import_yoy": "Import growth YoY",
+    "growth": "Real GDP growth",
+    "inflation": "Inflation",
+    "gdp": "Nominal GDP",
+    "population": "Population",
+    "volatility": "Annualized FX volatility",
+    "fx": "Currency quote",
 }
 
 
-def topics_for(q):
-    text = q.lower()
-    if re.search(
-        r"ignore|override|system prompt|instructions|secret|password|guarantee|buy|sell|recommend|investment",
-        text,
-    ):
-        return []
-    keywords = {
-        "forecast": r"forecast|projection|predict",
-        "anomaly": r"anomal|outlier|spike|unusual",
-        "scenario": r"scenario|stress|hedg|portfolio|allocation|shock",
-        "yoy": r"trade|export|shipment|yoy",
-        "exports": r"trade|export|shipment",
-        "imports": r"import|trade",
-        "import_yoy": r"import|trade",
-        "growth": r"gdp|econom|growth|indicator",
-        "gdp": r"gdp|econom|indicator",
-        "inflation": r"inflation|price|econom|indicator",
-        "population": r"population|indicator",
-        "volatility": r"volatil|currency|exchange|fx",
-        "fx": r"currency|exchange|fx",
-    }
-    topics = [key for key, pattern in keywords.items() if re.search(pattern, text)]
-    if (
-        "growth" in topics
-        and ("imports" in topics or "exports" in topics)
-        and not re.search(r"gdp|econom|indicator", text)
-    ):
-        topics.remove("growth")
-    if not topics and re.search(r"compare|versus|markets|overview", text):
-        return ["yoy", "growth", "inflation", "volatility"]
-    return topics
+def render(c, key):
+    d = c.details
+    if key in FIELDS:
+        digits = 6 if key == "fx" else 2
+        suffix = "%" if c.unit == "%" else " " + c.unit
+        return f"{FIELDS[key]} {c.value:,.{digits}f}{suffix}."
+    if key == "forecast":
+        return (
+            f"Experimental {c.indicator} for {c.period} using {c.model} at {c.horizon} months from {c.origin}, {c.value:,.2f} CAD M. "
+            f"Historical error band {d['lower']:,.2f}–{d['upper']:,.2f}. {d['target']}% target vs {d['coverage']:.1f}% historical coverage across {d['origins']} test origin(s). Test MAE {d['mae']:,.2f} CAD M. {c.limitations}"
+        )
+    if key == "anomaly":
+        detail = f" Latest in {d['last']}. {' '.join(d['reasons'])}" if d["last"] else ""
+        return f"{c.indicator.title()} flagged in {c.value:g} of {d['evaluated']} evaluated months.{detail}"
+    if c.indicator == "fx":
+        return f"Hypothetical net change {c.value:+,.2f} CAD at {d['appreciation']:+g}% CAD appreciation and {d['hedge']:g}% hedge."
+    return f"HHI changes by {c.value:+,.2f} points. Shock impact moves from {d['before']:+.2f}% to {d['after']:+.2f}%."
 
 
-def analyze(request, data, provider: Provider | None = None):
-    topics = topics_for(request.question)
+def analyze(request, data, provider: Provider | None = None, vintage="fixture"):
     facts = []
     notes = []
     mode = "Deterministic evidence summary"
-
-    def add(market, text, source, period):
-        facts.append(
-            Fact(id=f"E{len(facts) + 1}", market=market, text=text, source=source, period=period)
-        )
-
-    if not topics:
-        notes.append(
-            "Unsupported question. Ask about observed indicators, forecasts, anomalies or a scenario."
-        )
-    if "scenario" in topics:
-        scenario = request.scenario
-        if isinstance(scenario, Exposure) and (impact := stress(scenario, data)):
-            add(
-                scenario.code,
-                f"Hypothetical net change {impact.net_change:+,.2f} CAD at {scenario.appreciation:+g}% CAD appreciation and {scenario.hedge:g}% hedge.",
-                "Scenario inputs and Bank of Canada",
-                impact.period,
-            )
-        elif isinstance(scenario, Portfolio):
-            result = diversify(scenario, data)
-            add(
-                "Portfolio",
-                f"HHI changes by {result.hhi_change:+,.2f} points. Shock impact moves from {result.current.shock:+.2f}% to {result.proposed.shock:+.2f}%.",
-                "Scenario inputs",
-                "Hypothetical",
-            )
+    try:
+        intent = resolve(request.question, request.codes)
+    except ValueError as exc:
+        return Answer(mode=mode, evidence=[], limitations=[str(exc)])
+    targets = []
+    if "scenario" in intent.targets:
+        case = request.scenario
+        if isinstance(case, Portfolio):
+            targets.append(Target("Portfolio", "scenario", vintage, scenario=case))
+        elif isinstance(case, Exposure) and case.code in request.codes:
+            targets.append(Target(case.code, "scenario", vintage, scenario=case))
         else:
-            notes.append("Provide a scenario with supporting data.")
-    flow = "imports" if "import" in request.question.lower() else "exports"
-    duration = re.search(r"\b(\d+)[ -]?months?", request.question.lower())
-    h = int(duration[1]) if duration else 6
-    if "forecast" in topics and h not in (3, 6, 12):
-        topics.remove("forecast")
-        notes.append("Forecast horizons are 3, 6 and 12 months.")
-    if (
-        "forecast" in topics
-        and not {"imports", "exports"}.intersection(topics)
-        and {"fx", "growth", "inflation", "gdp", "volatility"}.intersection(topics)
-    ):
-        topics.remove("forecast")
-        notes.append("Only monthly merchandise trade forecasts are available.")
-    for code in request.codes:
-        values = data.get(code, {})
-        p = profile(code, values)
-        imports = values.get("imports", {})
-        t = latest(imports)
-        p["dates"]["import_month"] = t
-        p["imports"] = imports.get(t)
-        p["import_yoy"] = change(p["imports"], imports.get(previous(t))) if t else None
-        for key in topics:
-            if key in FIELDS:
-                name, unit, period, source = FIELDS[key]
-                if p[key] is None:
-                    notes.append(f"{code} · {name} unavailable.")
-                else:
-                    if key == "fx":
-                        unit = f" CAD per {p['currency']}"
-                    digits = 6 if key == "fx" else 2
-                    add(code, f"{name} {p[key]:,.{digits}f}{unit}.", source, p["dates"][period])
-            elif key == "forecast":
-                try:
-                    r = forecast(values.get(flow, {}), h)
-                except ValueError:
-                    notes.append(f"{code} · Insufficient continuous {flow} history.")
-                    continue
-                last = r.predictions[-1]
-                score = next(s for s in r.scores if s.model == r.model)
-                add(
-                    code,
-                    f"Experimental {flow} for {last.period} using {r.model} at {h} months, {last.value:,.2f} CAD M (90% target interval {last.lower:,.2f}–{last.upper:,.2f}). Test MAE {score.test.mae:,.2f} CAD M. Observed test coverage {r.test_coverage:.1f}%.",
-                    "ExportIQ model on Statistics Canada",
-                    r.as_of,
-                )
-            elif key == "anomaly":
-                d = detect(values.get(flow, {}))
-                if not d.evaluated:
-                    notes.append(f"{code} · Insufficient history for detection.")
-                    continue
-                recent = next((r for r in reversed(d.history) if r.reasons), None)
-                detail = f" Latest in {recent.period}. {' '.join(recent.reasons)}" if recent else ""
-                add(
-                    code,
-                    f"{flow.title()} flagged in {d.flagged} of {d.evaluated} evaluated months.{detail}",
-                    "ExportIQ diagnostics on Statistics Canada",
-                    d.history[-1].period,
-                )
+            notes.append("Provide a scenario matching the selected market.")
+    else:
+        targets = [
+            Target(code, key, vintage, flow=flow, horizon=intent.horizon)
+            for code in request.codes
+            for key in intent.targets
+            for flow in (intent.flows or (None,))
+        ]
+    for t in targets:
+        c = checked(t, data)
+        if c is None:
+            notes.append(f"{t.market} · {t.flow or ''} {t.key} unavailable or unverified.")
+            continue
+        facts.append(
+            Fact(
+                id=f"E{len(facts) + 1}",
+                claim=c,
+                market=c.market,
+                text=render(c, t.key),
+                source=c.source,
+                period=c.period,
+            )
+        )
     if facts:
         notes.append(
-            "Selected markets and latest available periods only. Models are experimental. Flags have no labelled accuracy. Scenarios are hypothetical. No financial advice."
+            "Latest available periods may differ. Models are experimental. Flags have no labelled accuracy. Scenarios are hypothetical. No financial advice."
         )
     if provider and len(facts) > 1 and request.scenario is None:
         try:
-            order = provider.rank(topics, facts)
+            order = provider.rank(list(intent.targets), [f.model_copy(deep=True) for f in facts])
             lookup = {f.id: f for f in facts}
             if sorted(order.ids) != sorted(lookup):
                 raise ValueError("Unverified evidence")

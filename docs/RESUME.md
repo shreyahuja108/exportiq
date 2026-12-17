@@ -1,5 +1,5 @@
 # ExportIQ
 
-- Integrated three public sources into a Python pipeline with 8,959 observations, immutable data vintages, transactional recovery and refresh monitoring.
-- Evaluated four monthly trade forecasting models across 72 market, flow and horizon combinations using chronological validation and held-out errors, and implemented prior-only anomaly detection.
-- Built a 12-page React dashboard and 17 FastAPI endpoints for trade analysis, currency stress tests and portfolio comparisons, verified with 90 Python tests and ten Chromium workflows on SQLite and PostgreSQL.
+- Built transactional ingestion for [8,959 observations from three public sources](../data/README.md), with coverage validation, read-only archive replay and revision detection on SQLite and PostgreSQL.
+- Evaluated four trade models across [two retrospective blocks](MODEL_EVALUATION.md) with separate selection and calibration, training-only scaled errors and reproducible forecast ledgers.
+- Delivered a React dashboard and 20 FastAPI endpoints with evidence-checked reports and risk sensitivity analysis, [verified through 18 Chromium workflows on each database](../HANDOVER_V3.md).

@@ -1,4 +1,5 @@
-import { useState, type ComponentProps } from "react";
+import { VintageContext, useWorkspace } from "./workspace";
+import { useContext, useState, type ComponentProps } from "react";
 import { Heading, State, MarketPicker, Picker } from "./common";
 import { date, num, useData, type Source } from "./data";
 import type { Scenario } from "./Simulators";
@@ -13,6 +14,12 @@ type Answer = {
     source: string;
     period: string;
     id: string;
+    claim: {
+      method: string;
+      reference: string | null;
+      vintage: string;
+      evidence: string[];
+    };
   }[];
 };
 function Evidence({ query }: { query: Query }) {
@@ -32,7 +39,14 @@ function Evidence({ query }: { query: Query }) {
             <div>
               {f.text}
               <p>
-                {f.source} · {f.period}
+                {f.source} · {f.period} · {f.claim.method}{" "}
+                {f.claim.reference && "vs " + f.claim.reference} · vintage{" "}
+                {f.claim.vintage.slice(0, 12)}
+                <small className="block">
+                  {f.claim.evidence[0]}{" "}
+                  {f.claim.evidence.length > 1 &&
+                    " … " + f.claim.evidence.at(-1)}
+                </small>
               </p>
             </div>
           </section>
@@ -56,6 +70,7 @@ export function Analyst({
   scenario?: Scenario;
   clear: () => void;
 }) {
+  const { metric, horizon } = useWorkspace();
   const [question, write] = useState(
     scenario
       ? "Explain this scenario"
@@ -125,7 +140,7 @@ export function Analyst({
           {[
             "Compare GDP and inflation",
             "Export growth and FX volatility",
-            "12 month export forecast",
+            horizon + " month " + metric + " forecast",
             "Recent trade anomalies",
           ].map((s) => (
             <button
@@ -179,6 +194,7 @@ type Detail = {
   count?: number;
   duplicates?: number;
   missing?: number;
+  issues?: string[];
   retries?: number;
   duration_ms?: number;
 };
@@ -195,7 +211,52 @@ type PipelineData = {
     details: Record<string, Detail>;
   }[];
 };
+function Revisions({ before, after }: { before: string; after: string }) {
+  const result = useData<{
+    metadata_only: boolean;
+    counts: Record<string, number>;
+    changes: {
+      market: string;
+      indicator: string;
+      period: string;
+      kind: string;
+      before: number | null;
+      after: number | null;
+    }[];
+  }>("revisions?before=" + before + "&after=" + after);
+  const d = result.data;
+  if (!d) return <State {...result} />;
+  return (
+    <section className="panel details">
+      <h2>Archive changes through active vintage</h2>
+      <p>
+        {before.slice(0, 10)} → {after.slice(0, 10)} ·{" "}
+        {d.metadata_only ? "Metadata only" : "Observed values"}{" "}
+      </p>
+      <p>
+        {Object.entries(d.counts)
+          .map(([k, v]) => k + " " + v)
+          .join(" · ")}
+      </p>
+      {d.changes.length > 0 && (
+        <details>
+          <summary>
+            First {Math.min(20, d.changes.length)} changes in source units
+          </summary>
+          {d.changes.slice(0, 20).map((c) => (
+            <p key={c.market + c.indicator + c.period}>
+              {c.market} · {c.indicator} · {c.period} · {c.kind} ·{" "}
+              {c.before ?? "—"} → {c.after ?? "—"}
+            </p>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
 export function Pipeline() {
+  const vintage = useContext(VintageContext);
+  const versions = useData<{ active: string }>("vintages");
   const result = useData<PipelineData>("pipeline");
   const r = result.data;
   return (
@@ -204,7 +265,13 @@ export function Pipeline() {
         title="Pipeline monitor"
         sub="Source collection dates and the latest 20 runs. All times are UTC."
       >
-        <button className="btn" onClick={result.retry}>
+        <button
+          className="btn"
+          onClick={() => {
+            result.retry();
+            versions.retry();
+          }}
+        >
           Refresh status
         </button>
       </Heading>
@@ -212,6 +279,14 @@ export function Pipeline() {
         <State {...result} />
       ) : (
         <>
+          {vintage && versions.data?.active ? (
+            <Revisions before={vintage} after={versions.data.active} />
+          ) : (
+            <p className="footnote">
+              Select an archive to compare its observations with the active
+              vintage.
+            </p>
+          )}
           <div className="source-grid">
             {r.freshness.map((s) => (
               <section className="panel details" key={s.source}>
@@ -225,7 +300,10 @@ export function Pipeline() {
                 <span className={"score " + (s.stale ? "high" : "low")}>
                   {s.stale ? "Review" : "Current"} · {s.age} days old
                 </span>
-                <p>Review after {s.limit} days</p>
+                <p>
+                  Review collection after {s.limit} days · Observation age{" "}
+                  {s.observation_age} days
+                </p>
               </section>
             ))}
           </div>
@@ -261,7 +339,12 @@ export function Pipeline() {
                     {Object.entries(run.details).map(([source, d]) => (
                       <tr key={source}>
                         <td>{source}</td>
-                        <td>{d.status}</td>
+                        <td>
+                          {d.status}
+                          {d.issues?.map((x) => (
+                            <small key={x}>{x}</small>
+                          ))}
+                        </td>
                         {[
                           d.count,
                           d.missing,

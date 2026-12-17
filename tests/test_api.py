@@ -16,6 +16,7 @@ def api(tmp_path_factory):
         patch.setattr(main, "engine", db)
         with TestClient(main.app) as client:
             yield client
+        db.dispose()
 
 
 def test_empty_database(tmp_path, monkeypatch):
@@ -26,6 +27,7 @@ def test_empty_database(tmp_path, monkeypatch):
         assert api.get("/api/ready").status_code == 503
         assert not api.get("/api/overview").json()["markets"]
         assert api.get("/api/countries/USA").status_code == 503
+    main.engine.dispose()
 
 
 def test_catalog_and_coverage(api):
@@ -182,6 +184,9 @@ def test_security(api, monkeypatch):
     assert r.status_code == 422
     monkeypatch.setenv("PUBLIC_DEMO", "true")
     assert api.get("/api/pipeline").status_code == 404
+    assert api.get("/api/vintages").status_code == 404
+    assert api.get("/api/revisions").status_code == 404
+    assert api.get("/api/overview?vintage=" + "0" * 64).status_code == 404
     assert api.post("/api/analyst", json={}).status_code == 404
     assert api.get("/api/overview").status_code == 200
 

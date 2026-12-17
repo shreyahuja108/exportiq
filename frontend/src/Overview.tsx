@@ -234,12 +234,15 @@ export function Overview({
           label="Trade month"
           value={data.period!}
           options={data.timeline
-            .slice(-36)
+            .slice()
             .reverse()
             .map((r) => [r.period, date(r.period, true)])}
           onChange={setPeriod}
         />
-        <button className="btn primary" onClick={() => download(sorted)}>
+        <button
+          className="btn primary"
+          onClick={() => download(sorted, data.vintage)}
+        >
           <Download size={16} />
           Export CSV
         </button>

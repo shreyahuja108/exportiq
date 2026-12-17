@@ -31,6 +31,20 @@ PostgreSQL 17 has no published port. The one-shot bootstrap job initializes the 
 
 ## Existing database and verification
 
-For a managed private database use a postgresql+psycopg SQLAlchemy DATABASE_URL. Migrate and load sources with a writer. Grant the API role SELECT on observations, batches and pipeline_runs, then launch it with its own URL and INIT_SCHEMA=false. This disables both migration and auto-seed. Do not run the Compose role provisioning script on a shared cluster.
+For a managed private database use a postgresql+psycopg SQLAlchemy DATABASE_URL. Migrate and load sources with a writer. Grant the API role SELECT on observations, batches, active_vintage and pipeline_runs plus EXECUTE on public.exportiq_archive(text), then launch it with its own URL and INIT_SCHEMA=false. This disables both migration and auto-seed. Do not run the Compose role provisioning script on a shared cluster.
 
-Check /api/health, /api/ready, /api/pipeline and [the HTTP script](../scripts/smoke.py). The full smoke script targets private mode. CI checks Python, regression tests, reproducible model scores, static analysis, the frontend bundle, dependency and secret scans, then Compose and Playwright. Browser binaries require `cd frontend && npx playwright install chromium --only-shell` once. Local verification did not run the container stack or remote CI. See [security requirements](SECURITY.md) before considering any shared deployment.
+Check /api/live, /api/health, /api/ready, /api/pipeline and [the HTTP script](../scripts/smoke.py). The full smoke script targets private mode. CI checks Python, regression tests, reproducible model scores, static analysis, the frontend bundle, dependency and secret scans, then Compose and Playwright. Browser binaries require `cd frontend && npx playwright install chromium --only-shell` once. Local verification did not run the container stack or remote CI. See [security requirements](SECURITY.md) before considering any shared deployment.
+
+## Isolated V3 verification
+
+Activate the project virtual environment. Install the Playwright browser once as described above. From the repository root, with the PostgreSQL 17 tools installed, run the following.
+
+```bash
+mkdir -p .local
+DATABASE_URL="sqlite:///$PWD/.local/check-$$.db" scripts/integration.sh
+export PGBIN="$(pg_config --bindir)"
+scripts/local_postgres.sh test
+scripts/local_postgres.sh browser
+```
+
+Each PostgreSQL command initializes a new private workspace cluster and stops it on exit. The test path uses the owner on an empty cluster for schema exercises. The browser path provisions and authenticates a restricted SCRAM reader. PostgreSQL listens only on the workspace socket. The database directories remain under ignored .local for review. Never point TEST_POSTGRES_URL at an existing application cluster. Set BENCHMARK=1 for first-request and repeated HTTP timings. API_PORT and WEB_PORT default to 8213 and 5213 in the verification launcher. The Compose API health check now uses /api/ready. Use /api/live only for process liveness and /api/health for connectivity.

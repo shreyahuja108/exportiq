@@ -1240,3 +1240,68 @@ nav a {
 .prose p {
   overflow-wrap: anywhere;
 }
+.coverage-warning {
+  background: #fff4da;
+  color: #774307;
+  padding: 12px 16px;
+  border-left: 4px solid #be7506;
+  margin: 16px 0;
+  font-size: 0.9rem;
+}
+.context-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 20px;
+}
+.context-row .picker {
+  max-width: 100%;
+}
+.context-row select {
+  max-width: 100%;
+  font-size: 12px;
+}
+.rank-list > div {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 15px 0;
+  border-bottom: 1px solid #e1e7ef;
+  font-size: 13px;
+}
+.rank-list small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .rank-list > div {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.bar.signed > div {
+  position: relative;
+}
+.bar.signed > div:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  height: 21px;
+  width: 1px;
+  background: #586778;
+}
+.prose,
+.details,
+.execution {
+  overflow-wrap: anywhere;
+}
+@media print {
+  .context-row {
+    display: none;
+  }
+}

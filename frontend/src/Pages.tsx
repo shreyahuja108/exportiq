@@ -1,3 +1,4 @@
+import { defaults, useWorkspace } from "./workspace";
 import { useState, useEffect } from "react";
 import { ArrowRight, ExternalLink, Printer, RotateCcw } from "lucide-react";
 import {
@@ -77,7 +78,7 @@ export function Explorer(props: Props) {
     <>
       <Heading
         title="Country explorer"
-        sub="Explore the latest available indicators for each market."
+        sub="Trade cards use the overview month. Charts show full available histories."
       >
         <MarketPicker {...props} />
       </Heading>
@@ -96,9 +97,7 @@ export function Explorer(props: Props) {
             key={k}
             label={names[k]}
             value={format(k, m[k])}
-            period={date(
-              k === "imports" || k === "exports" ? m.dates.trade : m.dates[k],
-            )}
+            period={date(m.dates[k])}
           />
         ))}
       </div>
@@ -167,10 +166,40 @@ const comparisons = [
   "risk",
   "opportunity",
 ] as const;
-export function Compare({ markets }: { markets: Market[] }) {
-  const [selected, set] = useState(["USA", "GBR", "CHN"]);
+function Mode() {
+  const { mode, setMode } = useWorkspace();
+  return (
+    <Picker
+      label="Comparison periods"
+      value={mode}
+      onChange={setMode}
+      options={[
+        ["latest", "Latest per series"],
+        ["common", "Common periods"],
+      ]}
+    />
+  );
+}
+export function Compare({
+  markets,
+  current,
+}: {
+  markets: Market[];
+  current: string;
+}) {
+  const { mode, period } = useWorkspace();
+  const [selected, set] = useState(
+    [...new Set([current, "USA", "GBR", "CHN"])].slice(0, 3),
+  );
   const [metric, select] = useState<(typeof comparisons)[number]>("exports");
-  const result = useData<Market[]>("compare?codes=" + selected.join(","));
+  const signed = ["growth", "inflation", "yoy"].includes(metric);
+  const result = useData<Market[]>(
+    "compare?codes=" +
+      selected.join(",") +
+      "&mode=" +
+      mode +
+      (period ? "&period=" + period : ""),
+  );
   const max = Math.max(
     ...(result.data ?? []).map((m) => Math.abs(m[metric] ?? 0)),
     0.01,
@@ -184,8 +213,16 @@ export function Compare({ markets }: { markets: Market[] }) {
     <>
       <Heading
         title="Market comparison"
-        sub="Select two to six markets to compare their latest indicators."
-      />
+        sub="Choose two to six markets. An explicit trade month overrides the date mode."
+      >
+        <Mode />
+      </Heading>
+      <p className="footnote">
+        {mode === "common"
+          ? "Shared annual risk year and matching FX dates across selected markets."
+          : "Observation periods can differ across markets."}{" "}
+        Composites combine frequencies with default weights.
+      </p>
       <div className="choices">
         {markets.map((m) => {
           const active = selected.includes(m.code);
@@ -224,12 +261,17 @@ export function Compare({ markets }: { markets: Market[] }) {
               />
             </div>
             {result.data.map((m, i) => (
-              <div className="bar" key={m.code}>
+              <div className={signed ? "bar signed" : "bar"} key={m.code}>
                 <span>{m.name}</span>
                 <div>
                   <div
                     style={{
-                      width: (Math.abs(m[metric] ?? 0) / max) * 100 + "%",
+                      width:
+                        (Math.abs(m[metric] ?? 0) / max) * (signed ? 50 : 100) +
+                        "%",
+                      marginLeft: signed
+                        ? 50 + Math.min(0, ((m[metric] ?? 0) / max) * 50) + "%"
+                        : 0,
                       background: (m[metric] ?? 0) < 0 ? "#d7475a" : tones[i],
                     }}
                   />
@@ -238,8 +280,9 @@ export function Compare({ markets }: { markets: Market[] }) {
               </div>
             ))}
             <p className="footnote mt-5">
-              Bars show absolute values relative to the largest selection. Red
-              indicates a negative value.
+              {signed
+                ? "Zero is centered. Negative values extend left, positive values right."
+                : "Bars start at zero and scale to the largest selection."}
             </p>
           </section>
           <section className="panel markets">
@@ -280,7 +323,9 @@ export function Compare({ markets }: { markets: Market[] }) {
                                       ? "fx"
                                       : k === "growth" || k === "inflation"
                                         ? k
-                                        : "trade"
+                                        : k === "imports"
+                                          ? "imports"
+                                          : "trade"
                                   ],
                                 )}
                           </small>
@@ -301,10 +346,10 @@ export function Compare({ markets }: { markets: Market[] }) {
     </>
   );
 }
-const defaults = { growth: 30, inflation: 35, volatility: 35 };
+
 export function Risks(props: Props) {
-  const [weights, adjust] = useState(defaults);
-  const [query, commit] = useState(defaults);
+  const { weights, adjust, mode } = useWorkspace();
+  const [query, commit] = useState(weights);
   useEffect(() => {
     const timer = setTimeout(() => commit(weights), 150);
     return () => clearTimeout(timer);
@@ -313,6 +358,9 @@ export function Risks(props: Props) {
     "risk/" +
       props.market.code +
       "?" +
+      "mode=" +
+      mode +
+      "&" +
       Object.entries(query)
         .map(([k, w]) => k + "=" + w)
         .join("&"),
@@ -324,6 +372,7 @@ export function Risks(props: Props) {
         title="Risk analysis"
         sub="Test how your assumptions affect the illustrative risk indicator."
       >
+        <Mode />
         <MarketPicker {...props} />
       </Heading>
       <div className="pair">
@@ -375,66 +424,126 @@ export function Risks(props: Props) {
         </section>
       </div>
       {r && (
-        <section className="panel markets">
-          <div className="split">
-            <h2>Contribution and sensitivity</h2>
-            <a className="link" href="#sources/method">
-              Formulas
-            </a>
-          </div>
-          <div className="overflow-auto">
-            <table>
-              <thead>
-                <tr>
-                  {[
-                    "Factor",
-                    "Observed",
-                    "Score",
-                    "Weight",
-                    "Contribution",
-                    "Δ at +10 weight",
-                  ].map((t) => (
-                    <th key={t}>{t}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {r.parts.map((p) => (
-                  <tr key={p.key}>
-                    <td>
-                      {names[p.key]}
-                      <small>
-                        {date(r.dates[p.key === "volatility" ? "fx" : p.key])}
-                      </small>
-                    </td>
-                    <td>{pct(p.raw)}</td>
-                    <td>{num(p.score)}</td>
-                    <td>{pct(p.weight * 100)}</td>
-                    <td>{num(p.contribution)}</td>
-                    <td>{num(r.sensitivity[p.key])}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p>
-            Each sensitivity scenario adds ten units to one weight, then
-            normalizes all weights again. Positive changes increase the risk
-            indicator.
+        <>
+          <p className="coverage-warning">
+            {r.warnings.join(" ")}{" "}
+            {mode === "common" && "Aligned across the entire catalogue."}
           </p>
-        </section>
+          <section className="panel markets">
+            <div className="split">
+              <h2>Contribution and sensitivity</h2>
+              <a className="link" href="#sources/method">
+                Formulas
+              </a>
+            </div>
+            <div className="overflow-auto">
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      "Factor",
+                      "Observed",
+                      "Score",
+                      "Weight",
+                      "Contribution",
+                      "Δ at +10 weight",
+                    ].map((t) => (
+                      <th key={t}>{t}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.parts.map((p) => (
+                    <tr key={p.key}>
+                      <td>
+                        {names[p.key]}
+                        <small>
+                          {date(r.dates[p.key === "volatility" ? "fx" : p.key])}
+                        </small>
+                      </td>
+                      <td>{pct(p.raw)}</td>
+                      <td>
+                        {num(p.score)}
+                        <small>{p.formula} · cap 0–100</small>
+                      </td>
+                      <td>
+                        {pct(p.weight * 100)}
+                        <small>
+                          Input {p.original_weight}
+                          {p.raw == null ? " · missing" : ""}
+                        </small>
+                      </td>
+                      <td>{num(p.contribution)}</td>
+                      <td>{num(r.sensitivity[p.key])}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Each sensitivity scenario adds ten units to one weight, then
+              normalizes all weights again. Positive changes increase the risk
+              indicator.
+            </p>
+          </section>
+          <section className="panel">
+            <h2>Rank sensitivity · {props.market.name}</h2>
+            <p className="footnote">
+              Highest risk ranks first. Ties share a rank. Positive rank change
+              moves toward higher risk. Deltas use default weights as reference.
+            </p>
+            <div className="rank-list">
+              {r.scenarios.map((s) => {
+                const row = s.rows.find((x) => x.code === props.market.code)!;
+                return (
+                  <div key={s.name}>
+                    <b>
+                      {s.name}
+                      <small>
+                        Growth / prices / FX · {s.weights.growth} /{" "}
+                        {s.weights.inflation} / {s.weights.volatility}
+                      </small>
+                    </b>
+                    <span>
+                      Rank {row.rank ?? "—"}
+                      {row.tie ? " (tie)" : ""} · Δ {num(row.rank_change, 0)}
+                    </span>
+                    <span>
+                      Score {num(row.score)} · Δ {num(row.score_change)}
+                    </span>
+                    <span>
+                      {row.dominant.map((k) => names[k]).join(" + ") ||
+                        "No dominant factor"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="footnote">
+              Rank range{" "}
+              {r.scenarios[0].rows
+                .find((x) => x.code === props.market.code)
+                ?.rank_range?.join("–") ?? "unavailable"}{" "}
+              across these assumptions. A wider range indicates sensitivity to
+              the weights. {r.method}
+            </p>
+          </section>
+        </>
       )}
     </>
   );
 }
 export function Reports(props: Props) {
-  const result = useData<Report>("reports/" + props.market.code);
+  const { period, weights, mode } = useWorkspace();
+  const result = useData<Report>(
+    "reports/" + props.market.code + (period ? "?period=" + period : ""),
+  );
   const r = result.data;
   return (
     <>
       <Heading
         title="Intelligence reports"
-        sub="Rule-based briefs drawn from the latest available observations."
+        sub="Selected trade month and latest macro and currency evidence."
       >
         <MarketPicker {...props} />
         <button
@@ -453,6 +562,15 @@ export function Reports(props: Props) {
           <h2>
             <Flag code={props.market.flag} /> {r.name} · Market brief
           </h2>
+          <p className="footnote">
+            {r.method} · {props.market.code} · Trade {r.parameters.trade_period}{" "}
+            · Vintage {r.vintage}
+          </p>
+          <p className="footnote">
+            Separate risk workspace · {mode} · Growth / prices / FX{" "}
+            {weights.growth} / {weights.inflation} / {weights.volatility}. These
+            settings do not change the observed brief.
+          </p>
           {Object.entries(r.sections).map(([k, v]) => (
             <section key={k}>
               <h3>{k}</h3>
@@ -464,7 +582,13 @@ export function Reports(props: Props) {
             r.evidence.map((e, i) => (
               <p key={i}>
                 [{i + 1}] {e.label} · {num(e.value, 2)} {e.unit} · {e.source} ·{" "}
-                {date(e.period)}
+                {date(e.period)} · {r.claims[i].method}{" "}
+                {r.claims[i].reference && "vs " + r.claims[i].reference}
+                <small className="block">
+                  {r.claims[i].evidence[0]}{" "}
+                  {r.claims[i].evidence.length > 1 &&
+                    " … " + r.claims[i].evidence.at(-1)}
+                </small>
               </p>
             ))
           ) : (
@@ -518,6 +642,12 @@ export function Sources({
                     {s.source} <ExternalLink size={15} />
                   </a>
                 </h2>
+                <p>
+                  {s.stale ? "Review dates" : "Within review windows"} ·
+                  Collected {s.age} days ago · Latest period ended{" "}
+                  {s.observation_age} days ago
+                </p>
+                <p>Coverage from {date(s.earliest)}</p>
                 <p>{q?.metrics.map((m) => names[m as Metric]).join(" · ")}</p>
                 <p className="split">
                   Latest period <b>{date(s.latest)}</b>
@@ -534,6 +664,19 @@ export function Sources({
                 <p className="split">
                   Duplicates <b>{q?.duplicates}</b>
                 </p>
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(s.links).map(([id, url]) => (
+                    <a
+                      key={id}
+                      className="link"
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {id}
+                    </a>
+                  ))}
+                </div>
               </section>
             );
           })}

@@ -14,7 +14,19 @@ from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from backend.catalog import SOURCES
-from backend.database import Base, Batch, Migration, Observation, Run, Vintage, log, replace
+from backend.coverage import problems, unpack
+from backend.database import (
+    Active,
+    Base,
+    Batch,
+    Migration,
+    Observation,
+    Run,
+    Vintage,
+    log,
+    replace,
+    series,
+)
 from pipelines.sources import Bundle, Point, retry_count, statcan, valet, world_bank
 
 LOADERS = {"Statistics Canada": statcan, "Bank of Canada": valet, "World Bank": world_bank}
@@ -44,16 +56,23 @@ def writer(db):
             yield
 
 
-def archive(session, bundles):
+def canonical_bytes(bundles):
     from pipelines.ingest import adapter
 
     ordered = [
         b.model_copy(update={"rows": sorted(b.rows, key=lambda r: (r.market, r.metric, r.period))})
         for b in sorted(bundles, key=lambda b: b.source)
     ]
-    raw = adapter.dump_json(ordered)
+    return adapter.dump_json(ordered)
+
+
+def archive(session, bundles):
+    raw = canonical_bytes(bundles)
     digest = hashlib.sha256(raw).hexdigest()
-    if not session.get(Vintage, digest):
+    existing = session.get(Vintage, digest)
+    if existing is not None and gzip.decompress(existing.payload) != raw:
+        raise ValueError("Corrupted vintage")
+    if existing is None:
         session.add(Vintage(digest=digest, created=now(), payload=gzip.compress(raw, mtime=0)))
         session.flush()
     return digest
@@ -81,10 +100,31 @@ def stats(b):
     )
 
 
+def migrate_v3(session):
+    if session.get(Migration, 3):
+        return
+    if session.bind.dialect.name == "postgresql":
+        session.execute(
+            text("""CREATE OR REPLACE FUNCTION public.exportiq_archive(wanted text)
+        RETURNS bytea LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+        SELECT v.payload FROM public.vintages v WHERE v.digest=wanted AND EXISTS
+        (SELECT 1 FROM public.pipeline_runs r WHERE r.vintage=v.digest AND r.status='success')
+        $$""")
+        )
+        session.execute(text("REVOKE ALL ON FUNCTION public.exportiq_archive(text) FROM PUBLIC"))
+    digest = session.scalar(
+        select(Run.vintage).where(Run.status == "success").order_by(Run.started.desc()).limit(1)
+    )
+    if digest:
+        session.merge(Active(id=1, digest=digest))
+    session.add(Migration(version=3))
+
+
 def migrate_locked(db):
     Base.metadata.create_all(db)
     with Session(db) as session, session.begin():
         if session.get(Migration, 2):
+            migrate_v3(session)
             return
         # Abort changes to archived rows even if issued outside the ORM.
         if db.dialect.name == "sqlite":
@@ -126,6 +166,7 @@ def migrate_locked(db):
                 )
             )
         session.add(Migration(version=2))
+        migrate_v3(session)
 
 
 def migrate(db):
@@ -187,8 +228,17 @@ def execute(db, mode, *, bundles=None, digest=None, save=False):
             for b in bundles:
                 details[b.source].update(status="validated", **stats(b))
             with Session(db) as session, session.begin():
-                digest = archive(session, bundles)
+                active = series(session)
+                # Stage replacement inside the transaction. Duplicate PKs fail here.
                 replace(session, bundles)
+                validated = adapter.validate_python(adapter.dump_python(bundles))
+                failures = problems(unpack(validated), None if mode == "restore" else active)
+                if failures:
+                    for source, reasons in failures.items():
+                        details[source].update(status="failed", issues=reasons)
+                    raise ValueError("Unusable source coverage")
+                digest = archive(session, validated)
+                session.merge(Active(id=1, digest=digest))
                 session.execute(
                     update(Run)
                     .where(Run.id == ident)

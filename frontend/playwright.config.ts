@@ -8,6 +8,6 @@ export default defineConfig({
   webServer: {
     command: "npm run dev -- --host 127.0.0.1 --strictPort --port " + port,
     url: baseURL,
-    reuseExistingServer: true,
+    reuseExistingServer: process.env.ISOLATED_WEB !== "1",
   },
 });

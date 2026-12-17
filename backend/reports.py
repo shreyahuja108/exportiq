@@ -59,3 +59,46 @@ def report(p):
         },
         evidence=evidence,
     )
+
+
+def verified_report(code, data, vintage, period=None):
+    from backend.analytics import profile
+    from backend.claims import Target, checked
+
+    p = profile(code, data.get(code, {}), period)
+    claims = []
+    for key in ("exports", "yoy", "growth", "inflation", "volatility"):
+        target = Target(code, key, vintage, period if key in ("exports", "yoy") else None)
+        c = checked(target, data)
+        p[key] = c.value if c else None
+        if c:
+            claims.append(c)
+    return report(p) | dict(
+        claims=claims,
+        vintage=vintage,
+        parameters={"market": code, "trade_period": p["dates"]["trade"]},
+        method="brief-v3",
+    )
+
+
+def canonical(name, evidence):
+    from backend.analytics import profile
+    from backend.catalog import MARKETS
+
+    code = next((k for k, v in MARKETS.items() if v[0] == name), None)
+    if not code:
+        raise ValueError("Invalid entity")
+    p = profile(code, {})
+    for e in evidence:
+        key, date = {
+            "Canadian exports": ("exports", "trade"),
+            "Export growth": ("yoy", "trade"),
+            "GDP growth": ("growth", "growth"),
+            "Inflation": ("inflation", "inflation"),
+            "Annualized FX volatility": ("volatility", "fx"),
+        }.get(e.label, (None, None))
+        if not key:
+            raise ValueError("Invalid label")
+        p[key] = e.value
+        p["dates"][date] = e.period
+    return report(p)
